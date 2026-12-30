@@ -150,4 +150,44 @@ void main() {
       await store.deleteRelative('media/nope.mp4');
     });
   });
+
+  group('kept originals', () {
+    test('go with the entry they belong to, and no other', () async {
+      final media = writeInto(MediaStore.mediaDirName, 'abc.mp4', 10);
+      final source = writeInto(MediaStore.mediaDirName, 'camera.mov', 900);
+      await store.adopt(source.path, original: true, stem: 'abc');
+      final other = writeInto(MediaStore.originalsDirName, 'xyz.mov', 50);
+
+      await store.deleteOriginalOf(store.relativize(media.path));
+
+      expect(File(p.join(root.path, 'originals', 'abc.mov')).existsSync(),
+          isFalse);
+      expect(other.existsSync(), isTrue);
+    });
+
+    test('can all be cleared without touching entries', () async {
+      final media = writeInto(MediaStore.mediaDirName, 'abc.mp4', 10);
+      writeInto(MediaStore.originalsDirName, 'abc.mov', 900);
+      await store.deleteAllOriginals();
+      expect(store.originalsBytesOnDisk(), 0);
+      expect(media.existsSync(), isTrue);
+    });
+  });
+
+  test('isPlainFileIn accepts what the app writes and nothing that escapes', () {
+    expect(MediaStore.isPlainFileIn('media', 'media/abc.mp4'), isTrue);
+    for (final path in [
+      '../cairn.sqlite',
+      'media/../cairn.sqlite',
+      'media/..',
+      'media/',
+      '/data/data/x',
+      'thumbs/abc.jpg',
+      'media/a/b.mp4',
+      r'media/..\x',
+      '',
+    ]) {
+      expect(MediaStore.isPlainFileIn('media', path), isFalse, reason: path);
+    }
+  });
 }

@@ -5,8 +5,10 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
+import 'backup/backup_service.dart';
 import 'data/database.dart';
 import 'data/demo_seed.dart';
 import 'media/media_store.dart';
@@ -35,6 +37,7 @@ Future<void> main() async {
   // Deliberately not awaited -- a slow sweep must not delay first paint, and
   // nothing on screen depends on the result.
   _purgeExpiredTrash(db, store, settings);
+  _purgeOldExports();
 
   runApp(CairnApp(
     db: db,
@@ -42,6 +45,20 @@ Future<void> main() async {
     settings: effectiveSettings,
     showOnboarding: !effectiveSettings.onboarded,
   ));
+}
+
+/// An export is a full copy of the library sitting in the cache directory. It has
+/// to outlive the share sheet, because the app it went to may still be reading
+/// it, but not for longer than a day.
+Future<void> _purgeOldExports() async {
+  try {
+    await BackupService.deleteOldArchives(
+      await getTemporaryDirectory(),
+      olderThan: const Duration(days: 1),
+    );
+  } catch (_) {
+    // Same as above: never worth failing a launch over.
+  }
 }
 
 /// S9: purge soft-deleted entries after N days.

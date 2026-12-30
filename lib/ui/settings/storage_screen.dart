@@ -8,8 +8,41 @@ import '../../app.dart';
 import '../../data/library_queries.dart';
 import '../widgets/formatting.dart';
 
-class StorageScreen extends StatelessWidget {
+class StorageScreen extends StatefulWidget {
   const StorageScreen({super.key});
+
+  @override
+  State<StorageScreen> createState() => _StorageScreenState();
+}
+
+class _StorageScreenState extends State<StorageScreen> {
+  /// Kept originals are the largest files the app holds and nothing listed them,
+  /// so turning the setting off left them on disk with no way to find out.
+  Future<void> _deleteOriginals(int bytes) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete the originals?'),
+        content: Text(
+          'This frees ${formatBytes(bytes)}. Your entries stay and still play, '
+          'from their compressed files. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await AppScope.of(context).store.deleteAllOriginals();
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -25,6 +58,8 @@ class StorageScreen extends StatelessWidget {
           if (data == null) {
             return const Center(child: CircularProgressIndicator());
           }
+
+          final originalsBytes = scope.store.originalsBytesOnDisk();
 
           return ListView(
             padding: const EdgeInsets.all(16),
@@ -86,6 +121,22 @@ class StorageScreen extends StatelessWidget {
                     title: Text('${formatBytes(data.trashBytes)} in the trash'),
                     subtitle: const Text(
                       'Still on disk until the trash is emptied',
+                    ),
+                  ),
+                ),
+              ],
+              if (originalsBytes > 0) ...[
+                const SizedBox(height: 16),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.save_outlined),
+                    title: Text('${formatBytes(originalsBytes)} of originals'),
+                    subtitle: const Text(
+                      'Uncompressed copies kept beside your entries',
+                    ),
+                    trailing: TextButton(
+                      onPressed: () => _deleteOriginals(originalsBytes),
+                      child: const Text('Delete'),
                     ),
                   ),
                 ),

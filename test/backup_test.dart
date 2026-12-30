@@ -562,9 +562,120 @@ void main() {
       expect(await fresh.db.watchLibrary(EntryFilter.empty).first, isEmpty);
     });
   });
+
+  group('a hostile or damaged archive', () {
+    Future<String> forged(
+      Map<String, dynamic> Function(Map<String, dynamic>) edit, {
+      bool dropMedia = false,
+    }) async {
+      await seedEntry(sourceDb, sourceStore, title: 'theirs');
+      final exported = await BackupService(sourceDb, sourceStore)
+          .exportArchive(outputDirectory: archiveDir);
+      return _rewriteManifest(exported.archivePath, archiveDir, edit,
+          dropMedia: dropMedia);
+    }
+
+    for (final path in ['../escaped.mp4', '/tmp/escaped.mp4', 'cairn.sqlite']) {
+      test('cannot write to $path', () async {
+        final archive = await forged((m) {
+          ((m['entries'] as List).single as Map<String, dynamic>)['filePath'] =
+              path;
+          return m;
+        });
+        final fresh = freshInstall();
+        addTearDown(fresh.db.close);
+        await expectLater(
+          BackupService(fresh.db, fresh.store).importArchive(archive),
+          throwsA(isA<BackupException>()),
+        );
+        expect(await fresh.db.allEntriesIncludingTrash(), isEmpty);
+      });
+    }
+
+    // Replace deletes the library first, so each of these used to end with an
+    // empty app and an error message.
+    final broken = <String, Map<String, dynamic> Function(Map<String, dynamic>)>{
+      'entries that are not a list': (m) => m..['entries'] = 'garbage',
+      'a tag with no name': (m) => m
+        ..['tags'] = [
+          {'id': 1}
+        ],
+      'a duration that is text': (m) {
+        ((m['entries'] as List).single as Map<String, dynamic>)['durationMs'] =
+            'long';
+        return m;
+      },
+    };
+    for (final MapEntry(key: name, value: edit) in broken.entries) {
+      test('replacing with $name keeps what was there', () async {
+        final archive = await forged(edit);
+        final fresh = freshInstall();
+        addTearDown(fresh.db.close);
+        await seedEntry(fresh.db, fresh.store, title: 'mine');
+
+        await expectLater(
+          BackupService(fresh.db, fresh.store)
+              .importArchive(archive, mode: ImportMode.replace),
+          throwsA(isA<BackupException>()),
+        );
+        final kept = (await fresh.db.allEntriesIncludingTrash()).single;
+        expect(kept.title, 'mine');
+        expect(fresh.store.existsRelative(kept.filePath), isTrue);
+      });
+    }
+
+    test('replacing with a backup that holds no recordings is refused',
+        () async {
+      final archive = await forged((m) => m, dropMedia: true);
+      final fresh = freshInstall();
+      addTearDown(fresh.db.close);
+      await seedEntry(fresh.db, fresh.store, title: 'mine');
+
+      await expectLater(
+        BackupService(fresh.db, fresh.store)
+            .importArchive(archive, mode: ImportMode.replace),
+        throwsA(isA<BackupException>()),
+      );
+      expect(await fresh.db.allEntriesIncludingTrash(), hasLength(1));
+    });
+  });
+
+  test('replacing a library with its own backup restores it whole', () async {
+    // The files on disk and the files in the archive share their names here, so
+    // clearing and unpacking in the wrong order would delete what was restored.
+    await seedEntry(sourceDb, sourceStore, title: 'same', withThumbnail: true);
+    final service = BackupService(sourceDb, sourceStore);
+    final exported = await service.exportArchive(outputDirectory: archiveDir);
+
+    final result = await service.importArchive(exported.archivePath,
+        mode: ImportMode.replace);
+
+    expect(result.imported, 1);
+    final entry = (await sourceDb.allEntriesIncludingTrash()).single;
+    expect(sourceStore.existsRelative(entry.filePath), isTrue);
+    expect(sourceStore.existsRelative(entry.thumbnailPath!), isTrue);
+    expect(Directory(sourceStore.resolve('restore')).existsSync(), isFalse,
+        reason: 'nothing left in the staging folder');
+  });
+
+  test('a new export clears the previous one, and nothing else', () async {
+    final old = File(p.join(archiveDir.path, 'cairn-backup-old.zip'))
+      ..writeAsStringSync('x');
+    final unrelated = File(p.join(archiveDir.path, 'holiday.zip'))
+      ..writeAsStringSync('x');
+    await BackupService.deleteOldArchives(archiveDir,
+        olderThan: const Duration(days: 1));
+    expect(old.existsSync(), isTrue, reason: 'may still be being read');
+
+    await BackupService(sourceDb, sourceStore)
+        .exportArchive(outputDirectory: archiveDir);
+    expect(old.existsSync(), isFalse);
+    expect(unrelated.existsSync(), isTrue);
+  });
 }
 
-/// Rewrites an archive's manifest, leaving its media files alone.
+/// Rewrites an archive's manifest, leaving its media files alone unless
+/// [dropMedia] is set.
 ///
 /// Used to forge an older or corrupt archive from a real one, which is the only
 /// honest way to test backward compatibility: hand-writing a "v1 archive" would
@@ -572,8 +683,9 @@ void main() {
 Future<String> _rewriteManifest(
   String archivePath,
   Directory outputDir,
-  Map<String, dynamic> Function(Map<String, dynamic>) edit,
-) async {
+  Map<String, dynamic> Function(Map<String, dynamic>) edit, {
+  bool dropMedia = false,
+}) async {
   final original = ZipDecoder().decodeBytes(File(archivePath).readAsBytesSync());
 
   final out = Archive();
@@ -584,7 +696,7 @@ Future<String> _rewriteManifest(
           jsonDecode(utf8.decode(file.readBytes()!)) as Map<String, dynamic>;
       final bytes = utf8.encode(jsonEncode(edit(manifest)));
       out.addFile(ArchiveFile.bytes('manifest.json', bytes));
-    } else {
+    } else if (!dropMedia) {
       final bytes = file.readBytes()!;
       out.addFile(ArchiveFile.bytes(file.name, bytes));
     }

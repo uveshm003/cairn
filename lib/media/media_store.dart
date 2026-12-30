@@ -101,17 +101,23 @@ class MediaStore {
   ///
   /// Falls back to copy-then-delete when a rename would cross filesystems,
   /// which is the normal case for a plugin cache directory on Android.
+  ///
+  /// [stem] names the file instead of a fresh uuid. A kept original is given its
+  /// entry's own stem, which is the only link between the two: no row points at
+  /// an original, so without it nothing could tell whose it was, and it outlived
+  /// the entry it came from.
   Future<String> adopt(
     String sourcePath, {
     bool thumbnail = false,
     bool original = false,
+    String? stem,
   }) async {
     final ext = p.extension(sourcePath);
     final dir = original
         ? originalsDirName
         : (thumbnail ? thumbDirName : mediaDirName);
     final destination =
-        p.join(_documentsDir.path, dir, '${_uuid.v4()}$ext');
+        p.join(_documentsDir.path, dir, '${stem ?? _uuid.v4()}$ext');
     final source = File(sourcePath);
     try {
       await source.rename(destination);
@@ -132,6 +138,43 @@ class MediaStore {
     if (relativePath == null) return;
     final file = File(resolve(relativePath));
     if (file.existsSync()) await file.delete();
+  }
+
+  /// Deletes the kept original belonging to the entry stored at
+  /// [mediaRelativePath], if there is one.
+  Future<void> deleteOriginalOf(String mediaRelativePath) async {
+    final stem = p.basenameWithoutExtension(mediaRelativePath);
+    final dir = Directory(p.join(_documentsDir.path, originalsDirName));
+    if (!dir.existsSync()) return;
+    for (final file in dir.listSync().whereType<File>()) {
+      if (p.basenameWithoutExtension(file.path) == stem) await file.delete();
+    }
+  }
+
+  /// Deletes every kept original. Entries are untouched: they play from their
+  /// compressed file.
+  Future<void> deleteAllOriginals() async {
+    final dir = Directory(p.join(_documentsDir.path, originalsDirName));
+    if (!dir.existsSync()) return;
+    for (final file in dir.listSync().whereType<File>()) {
+      await file.delete();
+    }
+  }
+
+  /// Whether [path] names a file directly inside [dirName] and nothing else.
+  ///
+  /// For paths that come from outside, which means a backup's manifest. `p.join`
+  /// follows `..` and lets an absolute path replace the base outright, so
+  /// resolving one unchecked could write or delete anywhere the app can reach,
+  /// its own database included.
+  static bool isPlainFileIn(String dirName, String path) {
+    if (path.contains(r'\') || path.contains('\u0000')) return false;
+    final parts = path.split('/');
+    return parts.length == 2 &&
+        parts[0] == dirName &&
+        parts[1].isNotEmpty &&
+        parts[1] != '.' &&
+        parts[1] != '..';
   }
 
   /// Every media/thumb file, as relative paths.

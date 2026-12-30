@@ -16,6 +16,7 @@ library;
 import 'dart:io';
 
 import 'package:flutter_compress/flutter_compress.dart';
+import 'package:path/path.dart' as p;
 
 import '../data/database.dart';
 import '../domain/encoding_profile.dart';
@@ -134,8 +135,8 @@ class SavePipeline {
       sourcePath,
       profile.videoConfig,
       cancellationToken: cancellationToken,
-      onProgress: (p) => onProgress?.call(
-        SaveProgress(stage: SaveStage.compressing, fraction: p.progress),
+      onProgress: (update) => onProgress?.call(
+        SaveProgress(stage: SaveStage.compressing, fraction: update.progress),
       ),
     );
 
@@ -166,7 +167,12 @@ class SavePipeline {
         // The source is the camera plugin's cache path, which the OS reclaims.
         // Leaving it there would make the setting a promise the app breaks, so
         // it moves somewhere durable instead.
-        await _store.adopt(sourcePath, original: true);
+        // Named after the entry, so deleting the entry can find it.
+        await _store.adopt(
+          sourcePath,
+          original: true,
+          stem: p.basenameWithoutExtension(storedPath),
+        );
       } else {
         // S9: the original goes only after the output is verified and stored.
         await File(sourcePath).delete().catchError((_) => File(sourcePath));
@@ -276,7 +282,10 @@ class SavePipeline {
         maxWidth: 480,
       );
       return await _store.adopt(path, thumbnail: true);
-    } on CompressException {
+    } catch (_) {
+      // Anything at all, not only the plugin's own exception: the recording is
+      // already stored by now, and a full disk while moving a picture of it must
+      // not turn into a failed save.
       return null;
     }
   }
@@ -294,5 +303,14 @@ class SavePipeline {
   Future<void> deleteMediaFor(EntryRow entry) async {
     await _store.deleteRelative(entry.filePath);
     await _store.deleteRelative(entry.thumbnailPath);
+    await _store.deleteOriginalOf(entry.filePath);
+  }
+
+  /// Deletes a stored recording that never became an entry, because the user
+  /// discarded it after a failed save.
+  Future<void> deleteStored(SavedMedia media) async {
+    await _store.deleteRelative(media.relativePath);
+    await _store.deleteRelative(media.thumbnailRelativePath);
+    await _store.deleteOriginalOf(media.relativePath);
   }
 }

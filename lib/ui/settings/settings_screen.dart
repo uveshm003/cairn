@@ -3,6 +3,7 @@ library;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart' show ShareResultStatus;
 
 import '../../app.dart';
 import '../../backup/backup_service.dart';
@@ -43,13 +44,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   return ValueListenableBuilder<int?>(
                     valueListenable: settings.defaultTypeId,
                     builder: (context, selected, _) {
+                      // Empty on the first frame, before the query answers.
+                      if (types.isEmpty) return const SizedBox.shrink();
                       final type = types.firstWhere(
                         (t) => t.id == selected,
-                        orElse: () => types.isEmpty
-                            ? throw StateError('no types')
-                            : types.first,
+                        orElse: () => types.first,
                       );
-                      if (types.isEmpty) return const SizedBox.shrink();
                       return ListTile(
                         leading: const Icon(Icons.category_outlined),
                         title: const Text('Default type'),
@@ -306,7 +306,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _pickHardCap() async {
-    const options = [5, 10, 20, 30, 60];
+    // Stops at 30: no type runs longer than that, so a higher ceiling was an
+    // option that did nothing.
+    const options = [5, 10, 20, 30];
     final picked = await showDialog<int>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -392,7 +394,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         onProgress: (p) => _setBusy(p.message),
       );
       _setBusy(null);
-      await service.shareArchive(result);
+      final shared = await service.shareArchive(result);
+      if (shared.status == ShareResultStatus.dismissed) {
+        // Closing the sheet leaves the archive in a cache the OS will clear, so
+        // it is not a backup and must not be recorded as one.
+        _toast('Nothing was exported. Pick somewhere to save it.');
+        return;
+      }
       await scope.settings.noteBackupTaken();
       _toast('Exported ${result.entryCount} entries '
           '(${formatBytes(result.bytes)}).');
@@ -468,12 +476,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final byEntry = <int, List<String>>{};
     for (final entry in entries) {
       referenced.add(entry.filePath);
-      final paths = [entry.filePath];
-      if (entry.thumbnailPath != null) {
-        referenced.add(entry.thumbnailPath!);
-        paths.add(entry.thumbnailPath!);
-      }
-      byEntry[entry.id] = paths;
+      if (entry.thumbnailPath != null) referenced.add(entry.thumbnailPath!);
+      // The recording only. An entry that has lost its thumbnail still plays, so
+      // it does not belong under "there is nothing to play".
+      byEntry[entry.id] = [entry.filePath];
     }
 
     final report = scope.store.findOrphans(
