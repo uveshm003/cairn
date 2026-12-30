@@ -8,7 +8,7 @@
 
 ## What I ran
 
-- [ ] `flutter analyze` — clean
+- [ ] `flutter analyze --no-fatal-infos` — no errors or warnings
 - [ ] `flutter test` — green
 - [ ] `dart run build_runner build`, and `lib/data/database.g.dart` is committed *(only if the schema changed)*
 

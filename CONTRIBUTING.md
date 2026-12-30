@@ -25,7 +25,7 @@ dart run build_runner build      # Drift codegen -> lib/data/database.g.dart
 flutter run
 ```
 
-Built against **Flutter 3.44.9 / Dart 3.12.2**; the pubspec floor is Dart
+Built against **Flutter 3.50.3 / Dart 3.14.3**; the pubspec floor is Dart
 `^3.12.2`. Android `minSdk` is **24**, pinned explicitly in
 `android/app/build.gradle.kts` because `flutter_compress` needs Media3
 Transformer — please don't let it drift below that.
@@ -45,7 +45,7 @@ The seeder is debug-only and flag-gated.
 ## Before you open a PR
 
 ```sh
-flutter analyze        # must be clean, no new warnings
+flutter analyze --no-fatal-infos   # no errors or warnings
 flutter test           # must be green
 ```
 
@@ -55,6 +55,7 @@ Both are also run by CI on every push and PR. Device integration tests are
 ```sh
 flutter test integration_test/capture_flow_test.dart
 flutter test integration_test/real_capture_test.dart   # makes real recordings
+flutter test integration_test/playback_test.dart       # the A-B loop
 ```
 
 If your change touches capture, compression, or playback, run
