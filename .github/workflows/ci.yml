@@ -57,7 +57,9 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          # 21 at least: the lint that runs in a release build with AGP 9.3 uses
+          # a method Java 17 does not have, and crashes.
+          java-version: "21"
 
       - uses: subosito/flutter-action@v2
         with:

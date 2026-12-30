@@ -25,7 +25,8 @@ dart run build_runner build      # Drift codegen -> lib/data/database.g.dart
 flutter run
 ```
 
-Built against **Flutter 3.50.3 / Dart 3.14.3**; the pubspec floor is Dart
+Built against **Flutter 3.50.3 / Dart 3.14.3**, with **JDK 21** or later for
+Android release builds; the pubspec floor is Dart
 `^3.12.2`. Android `minSdk` is **24**, pinned explicitly in
 `android/app/build.gradle.kts` because `flutter_compress` needs Media3
 Transformer — please don't let it drift below that.
