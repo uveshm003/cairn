@@ -11,7 +11,8 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
-import 'package:flutter_compress/flutter_compress.dart' show CancellationToken;
+import 'package:flutter_compress/flutter_compress.dart' 
+    show CancellationToken, CompressCancelled;
 
 import '../../app.dart';
 import '../../data/database.dart';
@@ -65,8 +66,24 @@ class _ReviewScreenState extends State<ReviewScreen> {
   late EntryTypeRow _type = widget.type;
   List<String> _tagNames = [];
 
+  /// When the take happened, as opposed to when it was saved. The library sorts
+  /// and filters on this, and writing a note or waiting on an encode can put
+  /// minutes between the two.
+  late final DateTime _recordedAt = DateTime.now()
+      .subtract(Duration(milliseconds: widget.durationMs));
+
+  /// The recording once it is in permanent storage, kept until its row is
+  /// written so a save that fails in between can resume instead of starting over
+  /// from a source file that is already gone.
+  SavedMedia? _stored;
+
   SaveProgress? _progress;
   bool _saving = false;
+  bool _cancelling = false;
+
+  /// What the player plays. Moves to the stored copy after a save that got that
+  /// far and then failed, because the capture file is gone by then.
+  late String _previewPath = widget.sourcePath;
   bool _discarded = false;
   String? _error;
   CancellationToken? _token;
@@ -94,28 +111,32 @@ class _ReviewScreenState extends State<ReviewScreen> {
     final token = CancellationToken();
     _token = token;
 
-    SavedMedia? media;
+    void report(SaveProgress progress) {
+      if (mounted) setState(() => _progress = progress);
+    }
+
     try {
-      media = widget.medium == Medium.video
+      final media = _stored ??= widget.medium == Medium.video
           ? await scope.pipeline.saveVideo(
               sourcePath: widget.sourcePath,
               profile: _profile,
               keepOriginal: scope.settings.keepOriginals.value,
               cancellationToken: token,
-              onProgress: (p) {
-                if (mounted) setState(() => _progress = p);
-              },
+              onProgress: report,
             )
           : await scope.pipeline.saveAudio(
               sourcePath: widget.sourcePath,
               durationMs: widget.durationMs,
-              onProgress: (p) {
-                if (mounted) setState(() => _progress = p);
-              },
+              onProgress: report,
             );
 
-      // Tags are resolved after the media is safely stored, so a typo in a tag
-      // name cannot cost the user their recording.
+      // Cancel can land just as the encode finishes. The file is stored by then,
+      // so it is kept for the next attempt, but no entry is written behind the
+      // user's back.
+      if (token.isCancelled) return _backToEditing();
+
+      // Tags are resolved after the media is safely stored, so a problem with a
+      // tag name cannot cost the user their recording.
       final tagIds = <int>[];
       for (final name in _tagNames) {
         final tag = await scope.db.ensureTag(name);
@@ -149,7 +170,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
           originalSizeBytes: Value(media.originalSizeBytes),
           createdAt: now,
           updatedAt: now,
-          recordedAt: now,
+          recordedAt: _recordedAt,
           width: Value(media.width),
           height: Value(media.height),
           codec: Value(media.codec),
@@ -167,32 +188,57 @@ class _ReviewScreenState extends State<ReviewScreen> {
           durationMs: media.durationMs,
         ),
       );
-
-      await scope.settings.noteEntryAdded();
-      if (mounted) Navigator.of(context).pop(true);
+    } on CompressCancelled {
+      // What the user asked for, so not an error. The source is untouched.
+      return _backToEditing();
     } on IntegrityException catch (e) {
       // S6: reject the save if the encode fails its integrity check. The
       // recording itself is untouched, so the user can try again.
-      await _reportFailure('That file did not come out right — ${e.reason}. '
-          'Your recording is still here, so you can try saving again.');
+      return _backToEditing(
+        error: 'That file did not come out right — ${e.reason}. '
+            'Your recording is still here, so you can try saving again.',
+      );
     } catch (e) {
-      // If the media was stored but the row failed, the file would be an
-      // orphan. Clean it up rather than leaving it to the sweep.
-      if (media != null) {
-        await scope.store.deleteRelative(media.relativePath);
-        await scope.store.deleteRelative(media.thumbnailRelativePath);
-      }
-      await _reportFailure('Could not save: $e');
+      // Nothing is deleted here. Storing the media consumed the capture file, so
+      // by this point the stored copy can be the only one there is; [_stored]
+      // holds on to it, and saving again picks up from the step that failed.
+      return _backToEditing(
+        // The technical part last, where a long one can be cut.
+        error: 'Could not save. Your recording is still here, so you can try '
+            'again.\n\n$e',
+      );
     }
+
+    // The entry exists from here on. A counter that fails to update must not
+    // send the user back to save it a second time.
+    try {
+      await scope.settings.noteEntryAdded();
+    } catch (_) {
+      // Only feeds the backup reminder.
+    }
+    if (mounted) Navigator.of(context).pop(true);
   }
 
-  Future<void> _reportFailure(String message) async {
+  void _backToEditing({String? error}) {
     if (!mounted) return;
     setState(() {
       _saving = false;
+      _cancelling = false;
       _progress = null;
-      _error = message;
+      _error = error;
+      final stored = _stored;
+      if (stored != null) {
+        _previewPath = AppScope.of(context).store.resolve(stored.relativePath);
+      }
     });
+  }
+
+  /// Stops the encode. The screen stays in its saving state until the encoder
+  /// has actually let go: clearing it straight away offered Save again while the
+  /// first run was still going, and two runs then shared one source file.
+  Future<void> _cancelSave() async {
+    setState(() => _cancelling = true);
+    await _token?.cancel();
   }
 
   Future<void> _discard() async {
@@ -215,13 +261,15 @@ class _ReviewScreenState extends State<ReviewScreen> {
     );
     if (confirmed != true || !mounted) return;
 
+    // No row references either file, so deleting them is the whole cleanup. The
+    // stored one only exists if an earlier attempt to save got partway.
+    final pipeline = AppScope.of(context).pipeline;
+    final stored = _stored;
+    if (stored != null) await pipeline.deleteStored(stored);
+    final source = File(widget.sourcePath);
+    if (source.existsSync()) await source.delete();
+
     _discarded = true;
-    await _token?.cancel();
-    // The source is a temp/capture file that no row references, so deleting it
-    // here is the whole cleanup.
-    await File(widget.sourcePath).delete().catchError((_) {
-      return File(widget.sourcePath);
-    });
     if (mounted) Navigator.of(context).pop(false);
   }
 
@@ -251,7 +299,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
           children: [
             MediaPreview(
-              path: widget.sourcePath,
+              path: _previewPath,
               medium: widget.medium,
               durationMs: widget.durationMs,
             ),
@@ -273,7 +321,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
               textCapitalization: TextCapitalization.sentences,
               decoration: InputDecoration(
                 labelText: 'Title',
-                hintText: autoTitle(_type.name, DateTime.now()),
+                hintText: autoTitle(_type.name, _recordedAt),
                 helperText: 'Optional — a date and type is used if you skip it.',
               ),
             ),
@@ -313,20 +361,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
               profile: _profile,
               medium: widget.medium,
             ),
-            if (_error != null) ...[
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: theme.colorScheme.onErrorContainer),
-                ),
-              ),
-            ],
           ],
         ),
         bottomNavigationBar: SafeArea(
@@ -335,32 +369,55 @@ class _ReviewScreenState extends State<ReviewScreen> {
             child: _saving
                 ? _SavingBar(
                     progress: _progress,
-                    onCancel: () async {
-                      await _token?.cancel();
-                      if (mounted) {
-                        setState(() {
-                          _saving = false;
-                          _progress = null;
-                        });
-                      }
-                    },
+                    cancelling: _cancelling,
+                    onCancel: _cancelSave,
                   )
-                : Row(
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: _discard,
-                          child: const Text('Discard'),
+                      // Beside the button that failed. At the end of the form it
+                      // was off the bottom of a phone screen, so a failed save
+                      // looked like a Save button that did nothing.
+                      if (_error != null) ...[
+                        Semantics(
+                          liveRegion: true,
+                          child: Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.errorContainer,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              _error!,
+                              maxLines: 6,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: theme.colorScheme.onErrorContainer,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 2,
-                        child: FilledButton.icon(
-                          onPressed: _save,
-                          icon: const Icon(Icons.check),
-                          label: const Text('Save'),
-                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: _discard,
+                              child: const Text('Discard'),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 2,
+                            child: FilledButton.icon(
+                              onPressed: _save,
+                              icon: const Icon(Icons.check),
+                              label: const Text('Save'),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -442,16 +499,25 @@ class _SizeEstimate extends StatelessWidget {
 }
 
 class _SavingBar extends StatelessWidget {
-  const _SavingBar({required this.progress, required this.onCancel});
+  const _SavingBar({
+    required this.progress,
+    required this.cancelling,
+    required this.onCancel,
+  });
 
   final SaveProgress? progress;
+  final bool cancelling;
   final VoidCallback onCancel;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final stage = progress?.stage ?? SaveStage.probing;
-    final fraction = progress?.fraction;
+    final fraction = cancelling ? null : progress?.fraction;
+    // Only the encode takes long enough to be worth stopping, and it is the only
+    // stage that can be. Past it the file is stored and the rest is instant.
+    final cancellable = !cancelling &&
+        (stage == SaveStage.probing || stage == SaveStage.compressing);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -460,13 +526,18 @@ class _SavingBar extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                fraction == null
-                    ? stage.label
-                    : '${stage.label} — ${(fraction * 100).round()}%',
+                cancelling
+                    ? 'Cancelling'
+                    : fraction == null
+                        ? stage.label
+                        : '${stage.label} — ${(fraction * 100).round()}%',
                 style: theme.textTheme.bodyMedium,
               ),
             ),
-            TextButton(onPressed: onCancel, child: const Text('Cancel')),
+            TextButton(
+              onPressed: cancellable ? onCancel : null,
+              child: const Text('Cancel'),
+            ),
           ],
         ),
         const SizedBox(height: 8),

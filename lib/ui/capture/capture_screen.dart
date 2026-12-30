@@ -84,6 +84,18 @@ class _CaptureScreenState extends State<CaptureScreen>
   AudioRecorder get _audio => _recorder ??= AudioRecorder();
 
   bool _recording = false;
+
+  /// True while a take is starting or finishing. Both are platform calls that
+  /// take long enough for a second tap to land: two stops opened the review
+  /// screen twice for one file, and two starts failed the second and hid the
+  /// viewfinder while the first was still recording.
+  bool _busy = false;
+
+  /// Counts calls to [_prepare]. A camera takes a moment to open, and one that
+  /// finishes opening after the user has moved on to audio has to be let go
+  /// rather than left running behind the meter.
+  int _prepareRun = 0;
+
   bool _initialising = true;
   String? _error;
 
@@ -194,32 +206,47 @@ class _CaptureScreenState extends State<CaptureScreen>
   }
 
   Future<void> _prepare() async {
+    final run = ++_prepareRun;
+    // Dropped in the same frame, so nothing builds a preview of a controller
+    // that is on its way out.
+    final previous = _camera;
     setState(() {
+      _camera = null;
       _initialising = true;
       _error = null;
     });
+    await _release(previous);
+    if (!mounted || run != _prepareRun) return;
+
     if (_medium == Medium.video) {
-      await _prepareCamera();
+      await _prepareCamera(run);
     } else {
-      await _camera?.dispose();
-      _camera = null;
-      if (mounted) setState(() => _initialising = false);
+      setState(() => _initialising = false);
     }
   }
 
-  Future<void> _prepareCamera() async {
+  static Future<void> _release(CameraController? controller) async {
+    try {
+      await controller?.dispose();
+    } catch (_) {
+      // Already gone, which is what was wanted.
+    }
+  }
+
+  Future<void> _prepareCamera(int run) async {
+    bool stale() => !mounted || run != _prepareRun;
+
     // Read the remembered lens before awaiting: reaching for an inherited
     // widget after an async gap is exactly how a disposed context gets used.
     final remembered = AppScope.of(context).settings.preferredLens.value;
     try {
       _cameras = await availableCameras();
+      if (stale()) return;
       if (_cameras.isEmpty) {
-        if (mounted) {
-          setState(() {
-            _error = 'No camera on this device.';
-            _initialising = false;
-          });
-        }
+        setState(() {
+          _error = 'No camera on this device.';
+          _initialising = false;
+        });
         return;
       }
 
@@ -228,12 +255,10 @@ class _CaptureScreenState extends State<CaptureScreen>
       final wanted = _lens ?? remembered;
       final description = pickCamera(_cameras, preferred: wanted);
       if (description == null) {
-        if (mounted) {
-          setState(() {
-            _error = 'No usable camera on this device.';
-            _initialising = false;
-          });
-        }
+        setState(() {
+          _error = 'No usable camera on this device.';
+          _initialising = false;
+        });
         return;
       }
       _lens = description.lensDirection;
@@ -248,9 +273,14 @@ class _CaptureScreenState extends State<CaptureScreen>
         ResolutionPreset.veryHigh,
         enableAudio: true,
       );
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
+      try {
+        await controller.initialize();
+      } catch (_) {
+        await _release(controller);
+        rethrow;
+      }
+      if (stale()) {
+        await _release(controller);
         return;
       }
       setState(() {
@@ -258,7 +288,7 @@ class _CaptureScreenState extends State<CaptureScreen>
         _initialising = false;
       });
     } on CameraException catch (e) {
-      if (!mounted) return;
+      if (stale()) return;
       setState(() {
         _error = e.code == 'CameraAccessDenied'
             ? 'Cairn needs the camera to record video entries. You can allow '
@@ -270,7 +300,7 @@ class _CaptureScreenState extends State<CaptureScreen>
       // Anything else the platform throws -- a missing plugin, a vendor
       // surprise. An unreachable camera must land the user on the retry state,
       // never on a spinner that never resolves.
-      if (!mounted) return;
+      if (stale()) return;
       setState(() {
         _error = 'The camera could not be opened on this device.';
         _initialising = false;
@@ -284,6 +314,16 @@ class _CaptureScreenState extends State<CaptureScreen>
   /// and re-initialises internally, which is fewer moving parts than managing
   /// two controllers.
   Future<void> _flipCamera() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await _flipTo();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _flipTo() async {
     final controller = _camera;
     final current = _lens;
     if (controller == null || current == null) return;
@@ -317,7 +357,7 @@ class _CaptureScreenState extends State<CaptureScreen>
   }
 
   Future<void> _switchMedium(Medium medium) async {
-    if (_recording || medium == _medium) return;
+    if (_recording || _busy || medium == _medium) return;
     setState(() => _medium = medium);
 
     // Remembered, so the next capture -- and the quick-settings tile -- opens
@@ -338,7 +378,24 @@ class _CaptureScreenState extends State<CaptureScreen>
   }
 
   Future<void> _start() async {
-    if (_recording) return;
+    if (_recording || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await _startTake();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    // The app went to the background while the recorder was still starting, so
+    // the lifecycle callback saw nothing to stop. `inactive` is left out: that is
+    // also the state just after the permission prompt closes.
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle == AppLifecycleState.hidden ||
+        lifecycle == AppLifecycleState.paused) {
+      await _stop();
+    }
+  }
+
+  Future<void> _startTake() async {
     final scope = AppScope.of(context);
 
     // Cleared unconditionally, before the medium branch. Two paths out of
@@ -369,6 +426,7 @@ class _CaptureScreenState extends State<CaptureScreen>
         // audioBitrateKbps on iOS only, so capture time is the only place §8's
         // audio ladder can be applied on both platforms.
         await _audio.start(profile.audioConfig, path: path);
+        if (!mounted) return;
         _envelope = EnvelopeRecorder();
         _amplitudeSub = _audio
             .onAmplitudeChanged(const Duration(milliseconds: 90))
@@ -387,6 +445,7 @@ class _CaptureScreenState extends State<CaptureScreen>
       return;
     }
 
+    if (!mounted) return;
     HapticFeedback.mediumImpact();
     _stopwatch = Stopwatch()..start();
     // Cleared here rather than after a save, so a discarded take cannot leave
@@ -426,14 +485,27 @@ class _CaptureScreenState extends State<CaptureScreen>
   }
 
   Future<void> _stop() async {
-    if (!_recording) return;
+    if (!_recording || _busy) return;
+    // Both flags flip before the first await. The tap, the length limit and the
+    // app losing focus can all ask for this within the same moment.
+    setState(() {
+      _recording = false;
+      _busy = true;
+    });
+    try {
+      await _finishTake();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _finishTake() async {
     _ticker?.cancel();
     _stopwatch?.stop();
+    final duration = _stopwatch?.elapsed ?? Duration.zero;
+    HapticFeedback.lightImpact();
     await _amplitudeSub?.cancel();
     _amplitudeSub = null;
-    final duration = _stopwatch?.elapsed ?? Duration.zero;
-    setState(() => _recording = false);
-    HapticFeedback.lightImpact();
 
     String? path;
     try {
@@ -462,6 +534,19 @@ class _CaptureScreenState extends State<CaptureScreen>
       return;
     }
 
+    // The camera is let go for as long as the review screen is up. Left open it
+    // kept the system's camera indicator lit over a screen that is not filming,
+    // and competed with the encoder for the same hardware.
+    final camera = _camera;
+    if (camera != null) {
+      setState(() {
+        _camera = null;
+        _initialising = true;
+      });
+      await _release(camera);
+      if (!mounted) return;
+    }
+
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => ReviewScreen(
@@ -484,31 +569,41 @@ class _CaptureScreenState extends State<CaptureScreen>
         _pendingPath = null;
         _envelope = null;
       });
+      await _prepare();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _chrome,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          _buildViewfinder(),
-          // Gradient scrims top and bottom so the chrome stays legible over any
-          // frame, without a solid bar cropping the picture.
-          const _Scrim(alignment: Alignment.topCenter),
-          const _Scrim(alignment: Alignment.bottomCenter),
-          SafeArea(
-            child: Column(
-              children: [
-                _buildTopBar(),
-                const Spacer(),
-                _buildControls(),
-              ],
+    return PopScope(
+      // The close button is off during a take, but the system back gesture went
+      // straight past it and threw the recording away. Back now means "stop",
+      // which lands on review with everything recorded so far.
+      canPop: !_recording && !_busy,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _stop();
+      },
+      child: Scaffold(
+        backgroundColor: _chrome,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            _buildViewfinder(),
+            // Gradient scrims top and bottom so the chrome stays legible over any
+            // frame, without a solid bar cropping the picture.
+            const _Scrim(alignment: Alignment.topCenter),
+            const _Scrim(alignment: Alignment.bottomCenter),
+            SafeArea(
+              child: Column(
+                children: [
+                  _buildTopBar(),
+                  const Spacer(),
+                  _buildControls(),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -585,9 +680,14 @@ class _CaptureScreenState extends State<CaptureScreen>
       child: Row(
         children: [
           IconButton(
-            icon: const Icon(Icons.close, color: _chromeText),
+            icon: Icon(
+              Icons.close,
+              color: _recording ? _chromeMuted : _chromeText,
+            ),
             tooltip: 'Cancel',
-            onPressed: _recording ? null : () => Navigator.of(context).pop(),
+            onPressed: _recording || _busy
+                ? null
+                : () => Navigator.of(context).pop(),
           ),
           const Spacer(),
           // Type is the one thing worth changing mid-flow, so it sits front and
@@ -595,7 +695,7 @@ class _CaptureScreenState extends State<CaptureScreen>
           _TypePill(
             label: _type.name,
             accent: accent,
-            enabled: !_recording,
+            enabled: !_recording && !_busy,
             onTap: () async {
               final picked = await showTypePicker(
                 context,
@@ -627,7 +727,7 @@ class _CaptureScreenState extends State<CaptureScreen>
                     // `setDescription` calls made while it runs. The reason is
                     // simpler — a take that changes lens halfway is a feature
                     // nobody asked for, and the mid-record path is untested.
-                    onPressed: _recording ? null : _flipCamera,
+                    onPressed: _recording || _busy ? null : _flipCamera,
                   )
                 : null,
           ),
@@ -638,7 +738,7 @@ class _CaptureScreenState extends State<CaptureScreen>
 
   Widget _buildControls() {
     final remaining = _maxMs - _elapsed.inMilliseconds;
-    final canRecord = _error == null && !_initialising;
+    final canRecord = _error == null && !_initialising && !_busy;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(Space.gutter, 0, Space.gutter, Space.xl),

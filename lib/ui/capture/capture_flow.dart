@@ -14,7 +14,27 @@ import '../../data/database.dart';
 import '../widgets/formatting.dart';
 import 'capture_screen.dart';
 
+///
+/// Does nothing while capture is already open, however it was opened. The
+/// widget's gate only knew about the captures it had opened itself, so tapping
+/// the widget over one started from the Record button stacked a second
+/// viewfinder on top of a take that was still being saved.
 Future<void> startCapture(BuildContext context, {Medium? medium}) async {
+  final navigator = Navigator.of(context);
+  if (_captureOpen[navigator] ?? false) return;
+  _captureOpen[navigator] = true;
+  try {
+    await _openCapture(context, medium);
+  } finally {
+    _captureOpen[navigator] = false;
+  }
+}
+
+/// Keyed by navigator rather than a bare flag, so it lives and dies with the app
+/// it describes.
+final _captureOpen = Expando<bool>('capture open');
+
+Future<void> _openCapture(BuildContext context, Medium? medium) async {
   final scope = AppScope.of(context);
   final types = await scope.db.allTypes();
   if (types.isEmpty || !context.mounted) return;
