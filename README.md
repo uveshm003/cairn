@@ -6,9 +6,16 @@ device lean (real compression), and never hand any of it to a cloud.
 
 **No network requests at all.** No account, no sync, no analytics, no paywall.
 
+<p>
+  <img src="docs/screenshots/library.png" width="200" alt="The library, grouped by day">
+  <img src="docs/screenshots/search.png" width="200" alt="Searching for guitar">
+  <img src="docs/screenshots/capture.png" width="200" alt="Recording audio, with one marker dropped">
+  <img src="docs/screenshots/dark.png" width="200" alt="The library in the dark theme">
+</p>
+
 [![CI](https://github.com/uveshm003/cairn/actions/workflows/ci.yml/badge.svg)](https://github.com/uveshm003/cairn/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Flutter](https://img.shields.io/badge/flutter-3.44-blue.svg)](https://flutter.dev)
+[![Flutter](https://img.shields.io/badge/flutter-3.50-blue.svg)](https://flutter.dev)
 [![Platform](https://img.shields.io/badge/platform-Android%20%7C%20iOS-lightgrey.svg)](#platform-notes)
 
 Free and open source under the [MIT license](LICENSE). Contributions welcome —
@@ -28,14 +35,17 @@ including what about them is still unverified on hardware.
 
 | | |
 |---|---|
-| `flutter analyze` | clean |
-| `flutter test` | 260 passing |
+| `flutter analyze --no-fatal-infos` | no errors or warnings |
+| `flutter test` | 291 passing |
 | `integration_test/capture_flow_test.dart` | 6 passing, on device |
-| `integration_test/real_capture_test.dart` | 8 tests — **real recordings** (see note) |
-| `flutter build apk --release` | builds (66.3 MB) |
+| `integration_test/real_capture_test.dart` | 8 passing, on device — **real recordings** |
+| `integration_test/playback_test.dart` | 2 passing, on device — the A-B loop on real players |
+| `flutter build apk --release` | builds (66.0 MB) |
 | `flutter build ios --release --no-codesign` | builds (24.3 MB) |
 
-Recording, compression, and both camera lenses are exercised on hardware. See
+The sizes and test counts are from 2026-12-30 on Flutter 3.50.3. That on-device
+run was an Android 17 emulator; the compression figures further down are from a
+Pixel 7 Pro. Recording, compression, and both camera lenses are exercised there. See
 *Measured on real hardware* for the numbers, and *What is unverified* for what
 is still open.
 
@@ -72,7 +82,7 @@ lib/
 The Android side of quick capture is plain platform code, no plugin:
 
 ```
-android/app/src/main/kotlin/com/example/cairn/
+android/app/src/main/kotlin/io/github/uveshm003/cairn/
   QuickCapture.kt            the intent contract, shared by all three
   QuickRecordWidget.kt       home-screen widget (AppWidgetProvider)
   QuickRecordTileService.kt  quick-settings tile (TileService)
@@ -131,7 +141,7 @@ flutter run --dart-define=CAIRN_SEED_DEMO=true
 Guarded three ways — the flag, `kDebugMode`, and "only if the library is empty" —
 and const-false in release, so the whole path is tree-shaken away. Optional:
 push placeholder frames to `/data/local/tmp/cairnthumbs` first and the seeder
-copies them in as thumbnails. `adb shell pm clear com.example.cairn` undoes it.
+copies them in as thumbnails. `adb shell pm clear io.github.uveshm003.cairn` undoes it.
 
 ## The decisions worth knowing
 
@@ -320,7 +330,7 @@ android.permission.ACCESS_COARSE_LOCATION
 android.permission.CAMERA
 android.permission.READ_EXTERNAL_STORAGE
 android.permission.RECORD_AUDIO
-com.example.cairn.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+io.github.uveshm003.cairn.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
 ```
 
 Still the same four system permissions. The last entry is app-private and
@@ -454,13 +464,23 @@ losing anything — §9's ordering keeps the original until the output is verifi
 - **Android** `minSdk 24`, pinned explicitly rather than inherited — Media3's
   floor. `flutter_compress` applies the Kotlin Gradle Plugin, which future
   Flutter versions will reject; upstream's problem, worth watching.
-- **iOS** deployment target **14.0** — `file_picker` 12 requires it for
-  `PHPickerViewController`. The three `NS*UsageDescription` keys belong to
+- **iOS** deployment target **15.0** — the minimum the current Flutter
+  tooling sets. The three `NS*UsageDescription` keys belong to
   `camera` and `image_picker`; none was added on `flutter_compress`'s behalf,
   which reads files by path and needs no usage description.
 - `sqlite3` 3.x fetches a prebuilt library at build time. If that download fails
   behind a TLS-inspecting proxy, `hooks: user_defines:` in `pubspec.yaml` can
   point it at a system or source build.
+- **Android's own cloud backup is switched off.** By default Android copies an
+  app's private files to the user's Google account, which would have included the
+  database and any recording under the size limit. `data_extraction_rules.xml`
+  (Android 12 and later) and `full_backup_content.xml` (11 and earlier) exclude
+  everything; moving to a new phone directly still works on 12 and later. On iOS
+  the library is still part of the user's own iCloud or computer device backup,
+  if they have one switched on.
+- **The application ID is `io.github.uveshm003.cairn`.** Builds from before
+  2026-12-30 used `com.example.cairn`, so Android treats them as a different app.
+  Export from the old one and import into the new one to carry entries over.
 - The release manifest ships exactly four permissions: `CAMERA`,
   `RECORD_AUDIO`, `READ_EXTERNAL_STORAGE`, and `ACCESS_COARSE_LOCATION` (the
   last only because the opt-in location feature needs it declared; nothing
@@ -487,16 +507,9 @@ Being explicit, because a green test suite is not the same as a working feature:
 - **HEVC decode on older devices** (§17). A device that encodes HEVC but cannot
   decode it fails in the player; the message there says so rather than showing a
   black rectangle.
-- **Export's share sheet** has not been driven end to end, though the archive
-  itself is round-trip tested (14 tests).
-- **One test in `real_capture_test.dart` is unverified after its last edit.**
-  All eight passed individually and seven passed together; the widget-level
-  audio test then needed a teardown-ordering fix (unmount before closing the
-  database, or a mounted StreamBuilder deadlocks the runner) and the device
-  disconnected before it could be re-run. Re-run the file to confirm.
-- **The review and save screen** has not been filled in and saved by hand. The
-  pipeline behind it is tested, and the audio test reaches it and reads its size
-  estimate back, but nobody has typed a title and tapped Save.
+- **Import has not been driven through the file picker.** The archive is
+  round-trip tested, including damaged and hostile ones, and the share sheet has
+  been opened and dismissed on a device, but nobody has picked a zip by hand.
 - **Front-camera preview mirroring** follows whatever the platform does; it has
   not been checked against text held up to the lens. (Deliberately not
   screenshotted here — that would photograph the room.)
@@ -506,41 +519,22 @@ Being explicit, because a green test suite is not the same as a working feature:
 
 The v1.x features above add their own gaps, and these are the honest ones:
 
-- **The mark button has never been tapped on a device.** Its rule is tested as
-  pure functions and the review screen's half is a widget test, but the button
-  only exists while recording, and a host test has no camera or microphone to
-  reach that state. Untested on hardware: the haptic, the 200-marker cap, and
-  whether the button is actually reachable one-handed mid-take — which is the
-  entire design claim.
 - **No waveform has been drawn from a real recording.** The envelope's maths is
   tested against synthetic input, and the painter is pumped in a widget test,
-  but nobody has recorded audio on a device and looked at the result. Whether a
-  peak envelope at 90ms sampling *looks* like the playing is a judgement, the
-  same kind the compression ladder needed eyes on.
-- **The widget and tile have never been tapped.** Both compile into the release
-  APK and the manifest registration is pinned by a test, but a real tap needs a
-  launcher. Specifically unverified: the cold-start race the pull-not-push design
-  exists to solve, the Android 14+ `startActivityAndCollapse(PendingIntent)`
-  branch, and whether the widget's colours read correctly against a light
+  but the emulator's microphone records silence. Whether a peak envelope at 90ms
+  sampling *looks* like the playing is a judgement, the same kind the compression
+  ladder needed eyes on.
+- **The home-screen widget has never been tapped on a launcher.** The intent it
+  sends has been, and so has the quick-settings tile, including from a cold start.
+  Still open: whether the widget's colours read correctly against a light
   wallpaper (they are pinned to the dark palette by hand, since a RemoteViews
   layout cannot read Dart tokens).
-- **Skip silence is unexercised.** Android-only by nature, and no Android test
-  run has toggled it.
+- **The mark button's haptic**, and whether the button is comfortable to reach
+  one-handed, need a phone in a hand. The button itself has been used on a device.
 - **The v2 migration has not run on a real device.** It is tested against a
-  frozen v1 schema with rows, which is the closest a host test gets, but the
-  Pixel's own database is the first real v1 library it will meet.
-- **Three of the four fixes in *Four more the suite did not see* are verified by
-  reading source, not by running anything.** The clip-duration rebase, the
-  `setClip` restart, and the video `resolveSeek` bypass all live inside
-  `_AudioPreviewState` / `_VideoPreviewState`, which no host test can reach —
-  `just_audio` never settles without a platform player. Each rule was traced
-  through `just_audio`'s `setClip`/`_load` and Android's `AudioPlayer.java`
-  (`getDuration()` over a `ClippingMediaSource`), and the pure parts are pinned
-  (`loopNeedsPlayerCall`, `closeLoop`, `resolveSeek`), but **the loop path wants
-  a device pass**: set A mid-entry, close it, scrub inside it, and tap a marker
-  outside it, on both audio and video. The fourth — the quick-capture gate — is
-  covered by `test/quick_capture_gate_test.dart` against a fake native side, and
-  both of its cases were confirmed to fail before the fix.
+  frozen v1 schema with rows, which is the closest a host test gets.
+- **iOS is built but there is no device run on record.** Every figure and check
+  here is from Android.
 
 ## Not built (deliberately)
 
@@ -557,7 +551,7 @@ Two notes on what is left:
 - **On-device transcription (§15) is the one that changes the product**, and the
   data layer is already shaped for it: Drift + FTS5 was chosen for this, and
   `entry_search.transcript` is still sitting empty and unused. The open question
-  is packaging, not architecture — the APK is already 66.3 MB, and a bundled
+  is packaging, not architecture — the APK is already 66 MB, and a bundled
   whisper-tiny roughly doubles that, which is a real install-conversion cost for
   a feature that also happens to be the headline one.
 
