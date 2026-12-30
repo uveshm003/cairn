@@ -54,6 +54,9 @@ class MediaPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     return medium == Medium.video
         ? _VideoPreview(
+            // A video controller is tied to one file, so a new path needs a new
+            // one. The audio player can simply be pointed somewhere else.
+            key: ValueKey(path),
             path: path,
             autoPlay: autoPlay,
             markerOffsetsMs: markerOffsetsMs,
@@ -71,6 +74,7 @@ class MediaPreview extends StatelessWidget {
 
 class _VideoPreview extends StatefulWidget {
   const _VideoPreview({
+    super.key,
     required this.path,
     required this.autoPlay,
     required this.markerOffsetsMs,
@@ -93,6 +97,12 @@ class _VideoPreviewState extends State<_VideoPreview> {
 
   double _speed = 1.0;
   LoopRegion? _loop;
+
+  /// A finger is on the timeline, so the loop must not pull the playhead away.
+  bool _scrubbing = false;
+
+  /// The jump back to A at the end of the file is under way.
+  bool _restarting = false;
 
   @override
   void initState() {
@@ -143,11 +153,24 @@ class _VideoPreviewState extends State<_VideoPreview> {
     final controller = _controller;
     final region = _loop;
     if (controller == null || region == null || !region.isComplete) return;
+    if (_scrubbing || _restarting) return;
+
+    final start = Duration(milliseconds: region.startMs);
+    if (controller.value.isCompleted) {
+      // A loop that ends at, or a hair before, the end of the file. The video
+      // finishes between two position ticks and stops itself, so waiting for a
+      // playing position past B would wait forever.
+      _restarting = true;
+      controller
+          .seekTo(start)
+          .then((_) => controller.play())
+          .whenComplete(() => _restarting = false);
+      return;
+    }
     if (!controller.value.isPlaying) return;
 
-    final position = controller.value.position.inMilliseconds;
-    if (position >= region.endMs!) {
-      controller.seekTo(Duration(milliseconds: region.startMs));
+    if (controller.value.position.inMilliseconds >= region.endMs!) {
+      controller.seekTo(start);
     }
   }
 
@@ -234,59 +257,72 @@ class _VideoPreviewState extends State<_VideoPreview> {
 
     return Column(
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(Radii.lg),
-          child: AspectRatio(
-            aspectRatio: controller.value.aspectRatio,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                VideoPlayer(controller),
-                // Tap the picture to toggle -- the usual gesture, and it keeps
-                // the controls out of the way of the content.
-                GestureDetector(
-                  onTap: () => setState(() {
-                    controller.value.isPlaying
-                        ? controller.pause()
-                        : controller.play();
-                  }),
-                  child: AnimatedOpacity(
-                    opacity: controller.value.isPlaying ? 0 : 1,
-                    duration: const Duration(milliseconds: 180),
-                    child: Container(
-                      color: Colors.black26,
-                      child: const Center(
-                        child: Icon(Icons.play_arrow,
-                            size: 56, color: Colors.white),
+        // A portrait video at full width is as tall as the phone. On the review
+        // screen that hid the title, note and tags completely, with nothing to
+        // say there was more below.
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height *
+                (widget.transport ? 0.6 : 0.42),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(Radii.lg),
+            child: AspectRatio(
+              aspectRatio: controller.value.aspectRatio,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  VideoPlayer(controller),
+                  // Tap the picture to toggle -- the usual gesture, and it keeps
+                  // the controls out of the way of the content.
+                  //
+                  // Listens to the player rather than relying on the tap's own
+                  // rebuild: a video that plays to its end stops itself, and the
+                  // play button never came back.
+                  ValueListenableBuilder(
+                    valueListenable: controller,
+                    builder: (context, value, _) => Semantics(
+                      container: true,
+                      button: true,
+                      label: value.isPlaying ? 'Pause' : 'Play',
+                      child: GestureDetector(
+                        onTap: () => value.isPlaying
+                            ? controller.pause()
+                            : controller.play(),
+                        child: AnimatedOpacity(
+                          opacity: value.isPlaying ? 0 : 1,
+                          duration: const Duration(milliseconds: 180),
+                          child: Container(
+                            color: Colors.black26,
+                            child: const Center(
+                              child: Icon(Icons.play_arrow,
+                                  size: 56, color: Colors.white),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
-        const SizedBox(height: 4),
-        // allowScrubbing is the "basic scrubbing" in S4. The marker ticks are
-        // painted over it rather than replacing it, so the familiar scrub
-        // gesture is untouched.
-        Stack(
-          children: [
-            VideoProgressIndicator(controller, allowScrubbing: true),
-            if (widget.markerOffsetsMs.isNotEmpty)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: ValueListenableBuilder(
-                    valueListenable: controller,
-                    builder: (context, value, _) => MarkerTicks(
-                      offsetsMs: widget.markerOffsetsMs,
-                      durationMs: value.duration.inMilliseconds,
-                      color: theme.colorScheme.primary,
-                    ),
-                  ),
-                ),
-              ),
-          ],
+        ValueListenableBuilder(
+          valueListenable: controller,
+          builder: (context, value, _) => VideoTimeline(
+            positionMs: value.position.inMilliseconds,
+            durationMs: value.duration.inMilliseconds,
+            markerOffsetsMs: widget.markerOffsetsMs,
+            onScrub: (ms) {
+              _scrubbing = true;
+              controller.seekTo(Duration(milliseconds: ms));
+            },
+            onSeek: (ms) {
+              _scrubbing = false;
+              _seek(ms);
+            },
+          ),
         ),
         ValueListenableBuilder(
           valueListenable: controller,
@@ -409,11 +445,28 @@ class _AudioPreviewState extends State<_AudioPreview> {
       if (_clipApplied || duration == null || !mounted) return;
       setState(() => _fileDurationMs = duration.inMilliseconds);
     });
+    await _load();
+  }
+
+  Future<void> _load() async {
     try {
       await _player.setFilePath(widget.path);
     } catch (e) {
       if (mounted) setState(() => _error = 'This audio would not open. $e');
     }
+  }
+
+  /// The same recording at a new path, which is what a save that stored the file
+  /// and then failed leaves behind. The player is kept, and only told where to
+  /// read from.
+  @override
+  void didUpdateWidget(_AudioPreview old) {
+    super.didUpdateWidget(old);
+    if (old.path == widget.path) return;
+    if (_clipApplied) unawaited(_player.setLoopMode(LoopMode.off));
+    _loop = null;
+    _clipApplied = false;
+    _load();
   }
 
   @override
@@ -561,6 +614,9 @@ class _AudioPreviewState extends State<_AudioPreview> {
                 children: [
                   IconButton.filled(
                     iconSize: 30,
+                    tooltip: completed
+                        ? 'Play again'
+                        : (playing ? 'Pause' : 'Play'),
                     onPressed: () {
                       if (completed) {
                         // Restart rather than sitting at the end doing nothing.

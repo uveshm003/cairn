@@ -75,6 +75,7 @@ class _WaveformScrubberState extends State<WaveformScrubber> {
     final positionMs = (playedFraction * widget.durationMs).round();
 
     return Semantics(
+      container: true,
       // S14: the scrubber must be usable without seeing it.
       //
       // The increase/decrease actions are the point, not decoration. This
@@ -237,11 +238,127 @@ class _WaveformPainter extends CustomPainter {
 }
 
 
+/// The timeline under a video: a bar, the marker ticks, and a scrub gesture.
+///
+/// Replaces `VideoProgressIndicator`, which had three problems here. Its bar is
+/// 5px tall and so is its touch target. It says nothing to a screen reader. And
+/// it seeks the player directly, so dragging out of an A-B loop bypassed the
+/// rule that leaving a loop drops it, and the loop dragged the playhead back.
+class VideoTimeline extends StatefulWidget {
+  const VideoTimeline({
+    super.key,
+    required this.positionMs,
+    required this.durationMs,
+    required this.onScrub,
+    required this.onSeek,
+    this.markerOffsetsMs = const [],
+  });
+
+  final int positionMs;
+  final int durationMs;
+  final List<int> markerOffsetsMs;
+
+  /// Called while the finger moves, so the picture follows it.
+  final ValueChanged<int> onScrub;
+
+  /// Called once, where the finger lifts or taps.
+  final ValueChanged<int> onSeek;
+
+  @override
+  State<VideoTimeline> createState() => _VideoTimelineState();
+}
+
+class _VideoTimelineState extends State<VideoTimeline> {
+  int? _dragMs;
+
+  int get _stepMs => (widget.durationMs / 20).round().clamp(1000, 30000);
+
+  int _nudged(int from, int by) =>
+      (from + by).clamp(0, math.max(0, widget.durationMs));
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final positionMs = _dragMs ?? widget.positionMs;
+    final fraction = widget.durationMs <= 0
+        ? 0.0
+        : (positionMs / widget.durationMs).clamp(0.0, 1.0);
+
+    return Semantics(
+      container: true,
+      slider: true,
+      label: 'Playback position',
+      value: formatClock(positionMs),
+      increasedValue: formatClock(_nudged(positionMs, _stepMs)),
+      decreasedValue: formatClock(_nudged(positionMs, -_stepMs)),
+      onIncrease: () => widget.onSeek(_nudged(positionMs, _stepMs)),
+      onDecrease: () => widget.onSeek(_nudged(positionMs, -_stepMs)),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          int at(Offset local) => constraints.maxWidth <= 0
+              ? 0
+              : ((local.dx / constraints.maxWidth).clamp(0.0, 1.0) *
+                      widget.durationMs)
+                  .round();
+
+          void scrub(Offset local) {
+            final ms = at(local);
+            setState(() => _dragMs = ms);
+            widget.onScrub(ms);
+          }
+
+          void finish() {
+            final ms = _dragMs;
+            if (ms == null) return;
+            setState(() => _dragMs = null);
+            widget.onSeek(ms);
+          }
+
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            // Tap up, for the reason given on [WaveformScrubber].
+            onTapUp: (d) => widget.onSeek(at(d.localPosition)),
+            onHorizontalDragStart: (d) => scrub(d.localPosition),
+            onHorizontalDragUpdate: (d) => scrub(d.localPosition),
+            onHorizontalDragEnd: (_) => finish(),
+            onHorizontalDragCancel: finish,
+            child: SizedBox(
+              height: 32,
+              child: Center(
+                child: SizedBox(
+                  height: 8,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(Radii.pill),
+                        child: LinearProgressIndicator(
+                          value: fraction,
+                          backgroundColor:
+                              theme.colorScheme.surfaceContainerHighest,
+                        ),
+                      ),
+                      MarkerTicks(
+                        offsetsMs: widget.markerOffsetsMs,
+                        durationMs: widget.durationMs,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// Marker ticks drawn over an existing progress bar.
 ///
 /// Separate from [WaveformScrubber] because video has no waveform to draw them
-/// on -- there they are painted over `VideoProgressIndicator`, whose scrub
-/// gesture must keep working, so this is a pure overlay with no hit testing.
+/// on. A pure overlay with no hit testing, so the bar's own gesture still works.
 class MarkerTicks extends StatelessWidget {
   const MarkerTicks({
     super.key,

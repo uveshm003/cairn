@@ -323,7 +323,14 @@ void main() {
         reason: 'measured $measuredKbps kbps against $requestedKbps requested');
     expect(measuredKbps, greaterThan(requestedKbps ~/ 3));
     // The whole point of the pipeline.
-    expect(saved.fileSizeBytes, lessThan(rawBytes));
+    if (rawKbps > requestedKbps) {
+      expect(saved.fileSizeBytes, lessThan(rawBytes));
+    } else {
+      // A camera that already records below the target (an emulator's, or a very
+      // still scene) leaves nothing to save. The encoder may then hand the
+      // recording back untouched, but it must never come out larger.
+      expect(saved.fileSizeBytes, lessThanOrEqualTo(rawBytes));
+    }
   }));
 
   testWidgets('audio records through the capture widget, not just the plugin',
