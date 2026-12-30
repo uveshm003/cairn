@@ -35,29 +35,39 @@ String formatClock(int ms) {
 
 /// Prose duration, for lists and metadata.
 String formatDuration(int ms) {
-  final seconds = ms / 1000;
-  if (seconds < 60) return '${seconds.round()}s';
-  final minutes = seconds / 60;
+  // Rounded once, up front. Rounding each part on its own carried nothing over,
+  // so 59.6 seconds read "60s" and 1:59.7 read "1m 60s".
+  final seconds = (ms / 1000).round();
+  if (seconds < 60) return '${seconds}s';
+  final minutes = seconds ~/ 60;
   if (minutes < 60) {
-    final whole = minutes.floor();
-    final rest = (seconds % 60).round();
-    return rest == 0 ? '${whole}m' : '${whole}m ${rest}s';
+    final rest = seconds % 60;
+    return rest == 0 ? '${minutes}m' : '${minutes}m ${rest}s';
   }
-  final hours = minutes ~/ 60;
-  return '${hours}h ${(minutes % 60).round()}m';
+  return '${minutes ~/ 60}h ${minutes % 60}m';
 }
+
+/// Whole calendar days from [day] to [now].
+///
+/// Counted in UTC, where every day is 24 hours. Subtracting local midnights
+/// gives 23 hours across a spring clock change, which truncates to zero days and
+/// files yesterday's entries under "Today".
+int calendarDaysBetween(DateTime day, DateTime now) =>
+    DateTime.utc(now.year, now.month, now.day)
+        .difference(DateTime.utc(day.year, day.month, day.day))
+        .inDays;
 
 /// Relative for recent entries, absolute once "3 days ago" stops being useful.
 String formatWhen(DateTime when) {
   final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  final that = DateTime(when.year, when.month, when.day);
-  final dayDelta = today.difference(that).inDays;
+  final dayDelta = calendarDaysBetween(when, now);
 
   final time = DateFormat.jm().format(when);
   if (dayDelta == 0) return 'Today, $time';
   if (dayDelta == 1) return 'Yesterday, $time';
-  if (dayDelta < 7) return '${DateFormat.EEEE().format(when)}, $time';
+  if (dayDelta > 0 && dayDelta < 7) {
+    return '${DateFormat.EEEE().format(when)}, $time';
+  }
   if (when.year == now.year) {
     return '${DateFormat.MMMd().format(when)}, $time';
   }
@@ -75,14 +85,13 @@ String formatTimeOnly(DateTime when) => DateFormat.jm().format(when);
 /// returns natural case.
 String formatDayHeading(DateTime day) {
   final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  final delta = today.difference(DateTime(day.year, day.month, day.day)).inDays;
+  final delta = calendarDaysBetween(day, now);
 
   if (delta == 0) return 'Today';
   if (delta == 1) return 'Yesterday';
   // Inside the last week a weekday is more use than a date -- "Tuesday" is how
   // people actually remember a recording.
-  if (delta < 7) return DateFormat.EEEE().format(day);
+  if (delta > 0 && delta < 7) return DateFormat.EEEE().format(day);
   if (day.year == now.year) return DateFormat.MMMMd().format(day);
   return DateFormat.yMMMMd().format(day);
 }

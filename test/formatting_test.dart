@@ -26,6 +26,38 @@ void main() {
     test('hours for a long practice session', () {
       expect(formatDuration(3900000), '1h 5m');
     });
+
+    test('rounding carries into the next unit', () {
+      expect(formatDuration(59600), '1m');
+      expect(formatDuration(119700), '2m');
+      expect(formatDuration(3599600), '1h 0m');
+      expect(formatDuration(7199000), '1h 59m');
+    });
+  });
+
+  group('calendarDaysBetween', () {
+    test('counts dates, not elapsed hours', () {
+      expect(
+        calendarDaysBetween(
+            DateTime(2026, 5, 10, 23, 59), DateTime(2026, 5, 11, 0, 1)),
+        1,
+      );
+      expect(
+        calendarDaysBetween(DateTime(2026, 5, 10, 1), DateTime(2026, 5, 10, 23)),
+        0,
+      );
+    });
+
+    test('is not thrown off by any day of the year', () {
+      // Local midnights are 23 hours apart on a spring clock change. Whether one
+      // happens depends on the machine's time zone, so every day is checked.
+      for (var d = 1; d <= 365; d++) {
+        expect(
+          calendarDaysBetween(DateTime(2026, 1, d), DateTime(2026, 1, d + 1)),
+          1,
+        );
+      }
+    });
   });
 
   group('formatClock', () {

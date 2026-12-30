@@ -161,6 +161,9 @@ class CairnDatabase extends _$CairnDatabase {
   /// delimiter would be corrupted by any tag that itself contains a comma.
   static final tagDelimiter = String.fromCharCode(31);
 
+  /// The `tags.name` column's own limit.
+  static const maxTagLength = 40;
+
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
@@ -320,18 +323,39 @@ class CairnDatabase extends _$CairnDatabase {
   ///
   /// Tagging has to be *cheap* (S3), so typing "guitar" when "Guitar" already
   /// exists must reuse the existing tag rather than making a near-duplicate.
+  ///
+  /// Compared in Dart rather than with SQL `LOWER()`, which only folds ASCII.
+  /// "École" lowercased here is "école", but SQLite leaves the É alone, so the
+  /// lookup missed the existing row and the insert then hit the unique index --
+  /// the second entry tagged "École" could not be saved at all.
   Future<TagRow> ensureTag(String rawName) async {
-    final name = rawName.trim();
+    final name = clipTagName(rawName);
     if (name.isEmpty) throw ArgumentError('tag name is empty');
 
-    final existing = await (select(tags)
-          ..where((t) => t.name.lower().equals(name.toLowerCase()))
-          ..limit(1))
-        .getSingleOrNull();
-    if (existing != null) return existing;
+    final folded = name.toLowerCase();
+    for (final tag in await allTags()) {
+      if (tag.name.toLowerCase() == folded) return tag;
+    }
 
     final id = await into(tags).insert(TagsCompanion.insert(name: name));
     return (select(tags)..where((t) => t.id.equals(id))).getSingle();
+  }
+
+  /// Trims a tag name and cuts it to what the column accepts.
+  ///
+  /// The column rejects anything longer by throwing, and a tag is typed on the
+  /// same screen as a recording that is about to be saved. Whole code points
+  /// only, so a cut never leaves half an emoji behind.
+  static String clipTagName(String raw) {
+    final name = raw.trim();
+    if (name.length <= maxTagLength) return name;
+    final out = StringBuffer();
+    for (final rune in name.runes) {
+      final char = String.fromCharCode(rune);
+      if (out.length + char.length > maxTagLength) break;
+      out.write(char);
+    }
+    return out.toString().trim();
   }
 
   Future<void> renameTag(int id, String name) =>
@@ -374,13 +398,15 @@ class CairnDatabase extends _$CairnDatabase {
   Future<void> setEntryTags(int entryId, List<int> tagIds) async {
     await transaction(() async {
       await (delete(entryTags)..where((t) => t.entryId.equals(entryId))).go();
-      for (final tagId in tagIds) {
+      // A set, because two spellings of one tag resolve to the same id and the
+      // pair is the primary key.
+      for (final tagId in tagIds.toSet()) {
         await into(entryTags).insert(
           EntryTagsCompanion.insert(entryId: entryId, tagId: tagId),
         );
       }
+      await reindexEntry(entryId);
     });
-    await reindexEntry(entryId);
   }
 
   // ---------------------------------------------------------------- entries
@@ -404,7 +430,7 @@ class CairnDatabase extends _$CairnDatabase {
   }) async {
     final id = await transaction(() async {
       final newId = await into(entries).insert(entry);
-      for (final tagId in tagIds) {
+      for (final tagId in tagIds.toSet()) {
         await into(entryTags)
             .insert(EntryTagsCompanion.insert(entryId: newId, tagId: tagId));
       }
@@ -413,9 +439,11 @@ class CairnDatabase extends _$CairnDatabase {
           EntryMarkersCompanion.insert(entryId: newId, offsetMs: offset),
         );
       }
+      // Inside the transaction: a caller that sees this throw retries, and a
+      // row left behind by a failed index write would become a duplicate.
+      await reindexEntry(newId);
       return newId;
     });
-    await reindexEntry(id);
     return id;
   }
 
@@ -564,15 +592,21 @@ class CairnDatabase extends _$CairnDatabase {
   /// correctness, not just injection: bare FTS5 treats `-`, `*`, `(`, `"`, `OR`
   /// and `NEAR` as operators, so an unquoted "re-record" would parse as a NOT
   /// and silently return the wrong rows.
+  ///
+  /// Terms with no letter or digit are dropped. The tokenizer throws them away
+  /// too, which leaves an empty phrase that matches nothing -- so "guitar &
+  /// scales" and "take - 2" both came back empty with the entries right there.
   static String? buildMatchQuery(String raw) {
     final terms = raw
         .split(RegExp(r'\s+'))
         .map((t) => t.replaceAll('"', '').trim())
-        .where((t) => t.isNotEmpty)
+        .where(_hasToken.hasMatch)
         .toList();
     if (terms.isEmpty) return null;
     return terms.map((t) => '"$t"*').join(' AND ');
   }
+
+  static final _hasToken = RegExp(r'[\p{L}\p{N}]', unicode: true);
 
   // ---------------------------------------------------------------- settings
 

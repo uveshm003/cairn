@@ -73,18 +73,25 @@ class _FilterSheetState extends State<_FilterSheet> {
     final bounds = await widget.db.recordedAtBounds();
     if (!mounted) return;
     final now = DateTime.now();
+    final initial = _draft.from != null && _draft.to != null
+        ? DateTimeRange(start: _draft.from!, end: _dayBefore(_draft.to!))
+        : null;
+    // Bound the picker by what actually exists, so the user cannot filter into a
+    // range that is empty by construction -- but never tighter than the range
+    // already chosen. "This month" starts on the 1st whether or not anything was
+    // recorded then, and the picker asserts if its initial range is out of
+    // bounds.
+    var first = bounds.earliest ?? DateTime(now.year - 5);
+    if (initial != null && initial.start.isBefore(first)) first = initial.start;
+    var last = now;
+    if (initial != null && initial.end.isAfter(last)) last = initial.end;
+    if (first.isAfter(last)) first = last;
+
     final picked = await showDateRangePicker(
       context: context,
-      // Bound the picker by what actually exists, so the user cannot filter
-      // into a range that is empty by construction.
-      firstDate: bounds.earliest ?? DateTime(now.year - 5),
-      lastDate: now,
-      initialDateRange: _draft.from != null && _draft.to != null
-          ? DateTimeRange(
-              start: _draft.from!,
-              end: _draft.to!.subtract(const Duration(days: 1)),
-            )
-          : null,
+      firstDate: first,
+      lastDate: last,
+      initialDateRange: initial,
     );
     if (picked == null || !mounted) return;
     setState(() {
@@ -92,8 +99,7 @@ class _FilterSheetState extends State<_FilterSheet> {
         from: DateTime(picked.start.year, picked.start.month, picked.start.day),
         // Stored exclusive: the day after the one the user picked, so the whole
         // final day is included regardless of time of day.
-        to: DateTime(picked.end.year, picked.end.month, picked.end.day)
-            .add(const Duration(days: 1)),
+        to: DateTime(picked.end.year, picked.end.month, picked.end.day + 1),
       );
     });
   }
@@ -101,12 +107,14 @@ class _FilterSheetState extends State<_FilterSheet> {
   void _applyPreset(_DatePreset preset) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final tomorrow = today.add(const Duration(days: 1));
+    // Calendar arithmetic, not `add(Duration(days: 1))`: a day is 23 or 25
+    // hours long when the clocks change.
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
     setState(() {
       _draft = switch (preset) {
         _DatePreset.today => _draft.copyWith(from: today, to: tomorrow),
         _DatePreset.week => _draft.copyWith(
-            from: today.subtract(Duration(days: today.weekday - 1)),
+            from: DateTime(now.year, now.month, now.day - (now.weekday - 1)),
             to: tomorrow,
           ),
         _DatePreset.month =>
@@ -178,7 +186,7 @@ class _FilterSheetState extends State<_FilterSheet> {
                         const SizedBox(height: 10),
                         Text(
                           '${formatDateOnly(_draft.from!)} – '
-                          '${formatDateOnly(_draft.to!.subtract(const Duration(days: 1)))}',
+                          '${formatDateOnly(_dayBefore(_draft.to!))}',
                           style: theme.textTheme.bodySmall,
                         ),
                       ],
@@ -350,6 +358,9 @@ class _FilterSheetState extends State<_FilterSheet> {
     );
   }
 }
+
+/// `to` is stored exclusive; this is the last day it includes.
+DateTime _dayBefore(DateTime to) => DateTime(to.year, to.month, to.day - 1);
 
 enum _DatePreset {
   today('Today'),

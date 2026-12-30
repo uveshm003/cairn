@@ -1,4 +1,6 @@
 import 'package:cairn/data/database.dart';
+import 'package:cairn/data/library_queries.dart';
+import 'package:cairn/domain/entry_filter.dart';
 // drift and flutter_test both export isNull/isNotNull; the matchers are what
 // this file wants, so drift's column predicates are hidden.
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -262,5 +264,52 @@ void main() {
     test('returns null for an unset key', () async {
       expect(await db.settingValue('nope'), isNull);
     });
+  });
+
+  group('tag names', () {
+    test('an accented capital finds the tag it already made', () async {
+      // SQLite's LOWER() leaves É alone, so the lookup missed and the insert hit
+      // the unique index. The second entry tagged "École" could not be saved.
+      final first = await db.ensureTag('École');
+      expect((await db.ensureTag('École')).id, first.id);
+      expect((await db.ensureTag('école')).id, first.id);
+      expect(await db.allTags(), hasLength(1));
+    });
+
+    test('a name past the column limit is cut, not refused', () async {
+      final tag = await db.ensureTag('x' * 60);
+      expect(tag.name, hasLength(CairnDatabase.maxTagLength));
+      expect((await db.ensureTag('x' * 60)).id, tag.id);
+    });
+
+    test('the cut never splits an emoji', () {
+      final clipped = CairnDatabase.clipTagName('${'x' * 39}🎸');
+      expect(clipped, 'x' * 39);
+    });
+
+    test('the same tag twice on one entry is one tag', () async {
+      final tag = await db.ensureTag('guitar');
+      final id = await insertEntry(title: 'a', tagIds: [tag.id, tag.id]);
+      expect(await db.tagIdsFor(id), [tag.id]);
+      await db.setEntryTags(id, [tag.id, tag.id]);
+      expect(await db.tagIdsFor(id), [tag.id]);
+    });
+  });
+
+  test('punctuation in a search does not hide the results', () async {
+    await insertEntry(title: 'guitar and scales - take 2');
+    for (final query in ['guitar & scales', 'guitar -', 'take - 2', "guitar '"]) {
+      final found =
+          await db.watchLibrary(EntryFilter(searchText: query)).first;
+      expect(found, hasLength(1), reason: 'searching for: $query');
+    }
+  });
+
+  test('a failed write leaves no half-made entry to duplicate', () async {
+    // The review screen lets the user try again after a failure, so a row that
+    // stayed behind would become a second copy of the recording.
+    await db.customStatement('DROP TABLE entry_search');
+    await expectLater(insertEntry(title: 'a'), throwsA(anything));
+    expect(await db.allEntriesIncludingTrash(), isEmpty);
   });
 }

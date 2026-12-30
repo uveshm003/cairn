@@ -55,7 +55,10 @@ class _TagEditorState extends State<TagEditor> {
     widget.onChanged(next);
   }
 
-  void _commitTyped() {
+  /// [keepOpen] is for the keyboard's own Done, where another tag may follow.
+  /// Tapping elsewhere means the user has moved on: keeping focus there pulled
+  /// the keyboard back up over whatever they had just tapped.
+  void _commitTyped({required bool keepOpen}) {
     final raw = _controller.text.trim();
     _controller.clear();
     if (raw.isEmpty) {
@@ -66,7 +69,7 @@ class _TagEditorState extends State<TagEditor> {
     // thing rather than creating one oddly-named tag.
     final parts = raw
         .split(',')
-        .map((p) => p.trim())
+        .map(CairnDatabase.clipTagName)
         .where((p) => p.isNotEmpty)
         .toList();
 
@@ -77,9 +80,8 @@ class _TagEditorState extends State<TagEditor> {
       }
     }
     widget.onChanged(next);
-    setState(() {});
-    // Keep focus so several tags can be added in a row without re-tapping.
-    _focus.requestFocus();
+    setState(() => _adding = keepOpen);
+    if (keepOpen) _focus.requestFocus();
   }
 
   @override
@@ -140,8 +142,8 @@ class _TagEditorState extends State<TagEditor> {
                         isDense: true,
                         hintText: 'New tag',
                       ),
-                      onSubmitted: (_) => _commitTyped(),
-                      onTapOutside: (_) => _commitTyped(),
+                      onSubmitted: (_) => _commitTyped(keepOpen: true),
+                      onTapOutside: (_) => _commitTyped(keepOpen: false),
                     ),
                   )
                 else
