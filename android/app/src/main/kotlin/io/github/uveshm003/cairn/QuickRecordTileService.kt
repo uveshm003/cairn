@@ -1,4 +1,4 @@
-package com.example.cairn
+package io.github.uveshm003.cairn
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent

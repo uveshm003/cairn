@@ -214,4 +214,32 @@ void main() {
           reason: 'location is foreground-only and opt-in');
     });
   });
+
+  group('cloud backup', () {
+    // Android copies private app data to the user's Google account by default.
+    // Forgetting either file quietly breaks the promise the whole app makes.
+    const domains = ['root', 'file', 'database', 'sharedpref', 'external'];
+
+    test('is off on Android 12 and later, with device transfer left on', () {
+      expect(manifest, contains('@xml/data_extraction_rules'));
+      final rules =
+          File('android/app/src/main/res/xml/data_extraction_rules.xml')
+              .readAsStringSync();
+      for (final domain in domains) {
+        expect(rules, contains('<exclude domain="$domain" path="." />'));
+      }
+      expect(rules, isNot(contains('<device-transfer>')));
+      expect(rules, isNot(contains('<include')));
+    });
+
+    test('is off on Android 11 and earlier', () {
+      expect(manifest, contains('@xml/full_backup_content'));
+      final rules = File('android/app/src/main/res/xml/full_backup_content.xml')
+          .readAsStringSync();
+      for (final domain in domains) {
+        expect(rules, contains('<exclude domain="$domain" path="." />'));
+      }
+      expect(rules, isNot(contains('<include')));
+    });
+  });
 }

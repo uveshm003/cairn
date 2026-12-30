@@ -31,7 +31,7 @@ what leaves the device:
   content providers, or a backup archive written somewhere world-readable.
 - **Leaks through the quick-capture surface** — the home-screen widget,
   quick-settings tile, and their intent contract in
-  `android/app/src/main/kotlin/com/example/cairn/`. Anything that lets a third
+  `android/app/src/main/kotlin/io/github/uveshm003/cairn/`. Anything that lets a third
   party start a recording, or read one, without the user is in scope.
 - **Leaks through the share sheet or export** that include more than the entries
   the user chose.

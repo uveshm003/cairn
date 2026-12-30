@@ -1,4 +1,4 @@
-package com.example.cairn
+package io.github.uveshm003.cairn
 
 import android.content.Context
 import android.content.Intent

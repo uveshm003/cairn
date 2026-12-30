@@ -1,4 +1,4 @@
-package com.example.cairn
+package io.github.uveshm003.cairn
 
 import android.content.Intent
 import io.flutter.embedding.android.FlutterActivity
@@ -20,7 +20,15 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingQuickCapture = intent?.getStringExtra(QuickCapture.EXTRA)
+        // The launch intent outlives the tap that sent it. Android hands the same
+        // one back when it rebuilds the activity after killing the process, and
+        // again when the app is reopened from Recents, so reading it there opened
+        // the viewfinder with nobody having asked.
+        val fromRecents =
+            (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromRecents) {
+            pendingQuickCapture = intent?.getStringExtra(QuickCapture.EXTRA)
+        }
     }
 
     /**

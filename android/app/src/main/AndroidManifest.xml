@@ -51,9 +51,17 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         tools:node="remove" />
 
+    <!-- Android backs an app's private files up to the user's Google account
+         unless told not to. For Cairn that is the database (titles, notes, tags,
+         locations) and any recording under the size limit, which is exactly what
+         the app promises never leaves the phone. Both files below keep it out of
+         the cloud; copying to a new phone over a cable still works on
+         Android 12 and later. -->
     <application
-        android:label="cairn"
+        android:label="Cairn"
         android:name="${applicationName}"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/full_backup_content"
         android:icon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"
