@@ -158,7 +158,11 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
             appBar: AppBar(),
             body: Center(
               child: Text(
-                snapshot.hasData ? 'This entry is gone.' : '',
+                // `hasData` is false for a null result too, so it cannot tell
+                // "still loading" from "deleted".
+                snapshot.connectionState == ConnectionState.active
+                    ? 'This entry is gone.'
+                    : '',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
             ),

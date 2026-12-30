@@ -260,12 +260,18 @@ class _Header extends StatelessWidget {
           const SizedBox(height: Space.md),
           // Always-visible search, rather than hidden behind an icon: finding
           // things is the product (§2), so it should not need a tap to reveal.
-          _SearchField(
-            controller: searchController,
-            focusNode: searchFocus,
-            onChanged: onSearchChanged,
-            onClear: onClearSearch,
-            hasText: hasSearch,
+          Padding(
+            // The header's right edge is pulled in for the icon buttons, which
+            // carry their own padding. A box does not, so it takes the rest of
+            // the gutter back and lines up with the cards.
+            padding: const EdgeInsets.only(right: Space.gutter - Space.sm),
+            child: _SearchField(
+              controller: searchController,
+              focusNode: searchFocus,
+              onChanged: onSearchChanged,
+              onClear: onClearSearch,
+              hasText: hasSearch,
+            ),
           ),
           const SizedBox(height: Space.md),
         ],
@@ -484,7 +490,7 @@ class _ActiveFilterChips extends StatelessWidget {
     final to = filter.to;
     if (from != null && to != null) {
       // `to` is stored exclusive; show the inclusive day the user picked.
-      final inclusive = to.subtract(const Duration(days: 1));
+      final inclusive = DateTime(to.year, to.month, to.day - 1);
       return d(from) == d(inclusive) ? d(from) : '${d(from)} – ${d(inclusive)}';
     }
     return from != null ? 'From ${d(from)}' : 'Until ${d(to!)}';

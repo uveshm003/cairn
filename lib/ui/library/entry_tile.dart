@@ -88,7 +88,11 @@ class _Thumbnail extends StatelessWidget {
               Positioned(
                 left: 6,
                 top: 6,
-                child: _Pip(child: Icon(Icons.star_rounded, size: 12, color: palette.accent)),
+                // White, like the duration beside it: the pip is the same dark
+                // scrim in both themes, and the accent all but vanished on it.
+                child: const _Pip(
+                  child: Icon(Icons.star_rounded, size: 12, color: Colors.white),
+                ),
               ),
             Positioned(
               right: 6,
