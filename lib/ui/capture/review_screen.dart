@@ -11,7 +11,7 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
-import 'package:flutter_compress/flutter_compress.dart' 
+import 'package:flutter_compress/flutter_compress.dart'
     show CancellationToken, CompressCancelled;
 
 import '../../app.dart';
@@ -20,6 +20,7 @@ import '../../domain/encoding_profile.dart';
 import '../../domain/recording_markers.dart';
 import '../../media/save_pipeline.dart';
 import '../../services/location_service.dart';
+import '../widgets/button_label.dart';
 import '../widgets/formatting.dart';
 import '../widgets/marker_review.dart';
 import '../widgets/media_preview.dart';
@@ -69,8 +70,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
   /// When the take happened, as opposed to when it was saved. The library sorts
   /// and filters on this, and writing a note or waiting on an encode can put
   /// minutes between the two.
-  late final DateTime _recordedAt = DateTime.now()
-      .subtract(Duration(milliseconds: widget.durationMs));
+  late final DateTime _recordedAt =
+      DateTime.now().subtract(Duration(milliseconds: widget.durationMs));
 
   /// The recording once it is in permanent storage, kept until its row is
   /// written so a save that fails in between can resume instead of starting over
@@ -245,6 +246,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        // Large text needs more height than a small phone has.
+        scrollable: true,
         title: const Text('Discard this recording?'),
         content: const Text('It will not be saved anywhere.'),
         actions: [
@@ -292,76 +295,83 @@ class _ReviewScreenState extends State<ReviewScreen> {
           title: const Text('Save entry'),
           leading: IconButton(
             icon: const Icon(Icons.close),
+            tooltip: 'Discard',
             onPressed: _saving ? null : _discard,
           ),
         ),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
-          children: [
-            MediaPreview(
-              path: _previewPath,
-              medium: widget.medium,
-              durationMs: widget.durationMs,
-            ),
-            // Only present when the user actually dropped markers, so the
-            // screen does not grow a section explaining a feature they did not
-            // use during this take.
-            if (_markerOffsets.isNotEmpty) ...[
+        body: SafeArea(
+          top: false,
+          bottom: false,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+            children: [
+              MediaPreview(
+                path: _previewPath,
+                medium: widget.medium,
+                durationMs: widget.durationMs,
+              ),
+              // Only present when the user actually dropped markers, so the
+              // screen does not grow a section explaining a feature they did not
+              // use during this take.
+              if (_markerOffsets.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                MarkerReview(
+                  offsetsMs: _markerOffsets,
+                  enabled: !_saving,
+                  onRemove: (offset) =>
+                      setState(() => _markerOffsets.remove(offset)),
+                ),
+              ],
+              const SizedBox(height: 20),
+              TextField(
+                controller: _titleController,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: InputDecoration(
+                  labelText: 'Title',
+                  hintText: autoTitle(_type.name, _recordedAt),
+                  helperText:
+                      'Optional — a date and type is used if you skip it.',
+                  helperMaxLines: 3,
+                ),
+              ),
               const SizedBox(height: 16),
-              MarkerReview(
-                offsetsMs: _markerOffsets,
+              TextField(
+                controller: _noteController,
+                minLines: 3,
+                maxLines: 6,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Note',
+                  alignLabelWithHint: true,
+                  helperText: 'Searchable later.',
+                ),
+              ),
+              const SizedBox(height: 20),
+              TagEditor(
+                selected: _tagNames,
+                onChanged: (tags) => setState(() => _tagNames = tags),
+              ),
+              const SizedBox(height: 20),
+              _TypeRow(
+                type: _type,
                 enabled: !_saving,
-                onRemove: (offset) =>
-                    setState(() => _markerOffsets.remove(offset)),
+                onChange: () async {
+                  final picked = await showTypePicker(
+                    context,
+                    current: _type,
+                    forMedium: widget.medium,
+                  );
+                  if (picked != null && mounted) setState(() => _type = picked);
+                },
+              ),
+              const SizedBox(height: 12),
+              _SizeEstimate(
+                predictedBytes: predicted,
+                profile: _profile,
+                medium: widget.medium,
               ),
             ],
-            const SizedBox(height: 20),
-            TextField(
-              controller: _titleController,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                labelText: 'Title',
-                hintText: autoTitle(_type.name, _recordedAt),
-                helperText: 'Optional — a date and type is used if you skip it.',
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _noteController,
-              minLines: 3,
-              maxLines: 6,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Note',
-                alignLabelWithHint: true,
-                helperText: 'Searchable later.',
-              ),
-            ),
-            const SizedBox(height: 20),
-            TagEditor(
-              selected: _tagNames,
-              onChanged: (tags) => setState(() => _tagNames = tags),
-            ),
-            const SizedBox(height: 20),
-            _TypeRow(
-              type: _type,
-              enabled: !_saving,
-              onChange: () async {
-                final picked = await showTypePicker(
-                  context,
-                  current: _type,
-                  forMedium: widget.medium,
-                );
-                if (picked != null && mounted) setState(() => _type = picked);
-              },
-            ),
-            const SizedBox(height: 12),
-            _SizeEstimate(
-              predictedBytes: predicted,
-              profile: _profile,
-              medium: widget.medium,
-            ),
-          ],
+          ),
         ),
         bottomNavigationBar: SafeArea(
           child: Padding(
@@ -383,17 +393,23 @@ class _ReviewScreenState extends State<ReviewScreen> {
                         Semantics(
                           liveRegion: true,
                           child: Container(
-                            padding: const EdgeInsets.all(12),
+                            // Part of the screen at most, and scrolls past that, so
+                            // it can never push the buttons off the bottom.
+                            constraints: BoxConstraints(
+                              maxHeight:
+                                  MediaQuery.sizeOf(context).height * 0.3,
+                            ),
                             decoration: BoxDecoration(
                               color: theme.colorScheme.errorContainer,
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            child: Text(
-                              _error!,
-                              maxLines: 6,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: theme.colorScheme.onErrorContainer,
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.all(12),
+                              child: Text(
+                                _error!,
+                                style: TextStyle(
+                                  color: theme.colorScheme.onErrorContainer,
+                                ),
                               ),
                             ),
                           ),
@@ -403,18 +419,19 @@ class _ReviewScreenState extends State<ReviewScreen> {
                       Row(
                         children: [
                           Expanded(
+                            flex: 2,
                             child: OutlinedButton(
                               onPressed: _discard,
-                              child: const Text('Discard'),
+                              child: const ButtonLabel('Discard'),
                             ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
-                            flex: 2,
+                            flex: 3,
                             child: FilledButton.icon(
                               onPressed: _save,
                               icon: const Icon(Icons.check),
-                              label: const Text('Save'),
+                              label: const ButtonLabel('Save'),
                             ),
                           ),
                         ],

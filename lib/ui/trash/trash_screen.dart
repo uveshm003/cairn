@@ -20,69 +20,74 @@ class TrashScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Trash')),
-      body: StreamBuilder<List<EntryRow>>(
-        stream: scope.db.watchTrash(),
-        builder: (context, snapshot) {
-          final entries = snapshot.data;
-          if (entries == null) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (entries.isEmpty) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.delete_outline,
-                        size: 40, color: theme.colorScheme.outline),
-                    const SizedBox(height: 16),
-                    Text('Trash is empty', style: theme.textTheme.titleMedium),
-                  ],
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: StreamBuilder<List<EntryRow>>(
+          stream: scope.db.watchTrash(),
+          builder: (context, snapshot) {
+            final entries = snapshot.data;
+            if (entries == null) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (entries.isEmpty) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.delete_outline,
+                          size: 40, color: theme.colorScheme.outline),
+                      const SizedBox(height: 16),
+                      Text('Trash is empty',
+                          style: theme.textTheme.titleMedium),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          }
+              );
+            }
 
-          final totalBytes =
-              entries.fold<int>(0, (sum, e) => sum + e.fileSizeBytes);
+            final totalBytes =
+                entries.fold<int>(0, (sum, e) => sum + e.fileSizeBytes);
 
-          return Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        // S9 asks for a "space used by trash" indicator.
-                        '${entries.length} '
-                        '${entries.length == 1 ? 'entry' : 'entries'} · '
-                        '${formatBytes(totalBytes)}',
-                        style: theme.textTheme.bodyMedium,
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          // S9 asks for a "space used by trash" indicator.
+                          '${entries.length} '
+                          '${entries.length == 1 ? 'entry' : 'entries'} · '
+                          '${formatBytes(totalBytes)}',
+                          style: theme.textTheme.bodyMedium,
+                        ),
                       ),
-                    ),
-                    TextButton.icon(
-                      onPressed: () => _emptyTrash(context, entries),
-                      icon: const Icon(Icons.delete_forever_outlined),
-                      label: const Text('Empty'),
-                    ),
-                  ],
+                      TextButton.icon(
+                        onPressed: () => _emptyTrash(context, entries),
+                        icon: const Icon(Icons.delete_forever_outlined),
+                        label: const Text('Empty'),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: entries.length,
-                  itemBuilder: (context, index) {
-                    final entry = entries[index];
-                    return _TrashTile(entry: entry);
-                  },
+                const Divider(height: 1),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: entries.length,
+                    itemBuilder: (context, index) {
+                      final entry = entries[index];
+                      return _TrashTile(entry: entry);
+                    },
+                  ),
                 ),
-              ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -97,7 +102,9 @@ class TrashScreen extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete permanently?'),
+        // Large text needs more height than a small phone has.
+        scrollable: true,
+        title: const Text('Delete for good?'),
         content: Text(
           'This removes ${entries.length} '
           '${entries.length == 1 ? 'entry' : 'entries'} and frees '
@@ -152,7 +159,10 @@ class _TrashTile extends StatelessWidget {
             : retention - DateTime.now().difference(deletedAt).inDays;
 
         return ListTile(
-          leading: Icon(iconForMedium(entry.medium)),
+          // Gives its room to the words once they are large.
+          leading: MediaQuery.textScalerOf(context).scale(10) > 15
+              ? null
+              : Icon(iconForMedium(entry.medium)),
           title: Text(
             displayTitle(entry, typeName),
             maxLines: 1,

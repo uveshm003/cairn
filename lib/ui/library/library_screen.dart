@@ -10,6 +10,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../../app.dart';
 import '../../data/database.dart';
@@ -118,7 +119,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               facetCount: _filter.activeFacetCount,
               onFilter: _openFilterSheet,
               gridView: settings.gridView,
-              onToggleView: () => settings.setGridView(!settings.gridView.value),
+              onToggleView: () =>
+                  settings.setGridView(!settings.gridView.value),
               onMenu: (value) {
                 switch (value) {
                   case 'settings':
@@ -229,7 +231,11 @@ class _Header extends StatelessWidget {
               // The wordmark. Fraunces at display size is the single strongest
               // signal that this is not a stock Material app.
               Expanded(
-                child: Text('Cairn', style: text.displaySmall),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text('Cairn', style: text.displaySmall),
+                ),
               ),
               ValueListenableBuilder<bool>(
                 valueListenable: gridView,
@@ -417,10 +423,11 @@ class _ActiveFilterChips extends StatelessWidget {
       builder: (context, snapshot) {
         final labels = snapshot.data ?? const <String>[];
         if (labels.isEmpty) return const SizedBox.shrink();
-        return Padding(
+        return Container(
           // Intrinsic height, not a fixed box: §14 asks for dynamic type, and a
           // fixed-height strip clips the chips at large text scales.
           padding: const EdgeInsets.only(bottom: Space.md),
+          alignment: Alignment.centerLeft,
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: Space.gutter),
@@ -431,7 +438,8 @@ class _ActiveFilterChips extends StatelessWidget {
                     label: Text(label),
                     onPressed: onEdit,
                     backgroundColor: palette.accentSoft,
-                    side: BorderSide(color: palette.accent.withValues(alpha: 0.3)),
+                    side: BorderSide(
+                        color: palette.accent.withValues(alpha: 0.3)),
                     labelStyle: Theme.of(context)
                         .textTheme
                         .labelMedium
@@ -440,7 +448,8 @@ class _ActiveFilterChips extends StatelessWidget {
                   const SizedBox(width: Space.sm),
                 ],
                 ActionChip(
-                  avatar: Icon(Icons.close, size: 14, color: palette.inkSecondary),
+                  avatar:
+                      Icon(Icons.close, size: 14, color: palette.inkSecondary),
                   label: const Text('Clear'),
                   onPressed: onClear,
                 ),
@@ -485,7 +494,10 @@ class _ActiveFilterChips extends StatelessWidget {
   }
 
   String _dateLabel() {
-    String d(DateTime v) => '${v.day}/${v.month}/${v.year % 100}';
+    // Named months: 1/12 is a different day depending on who is reading it.
+    final thisYear = DateTime.now().year;
+    String d(DateTime v) =>
+        v.year == thisYear ? DateFormat.MMMd().format(v) : formatDateOnly(v);
     final from = filter.from;
     final to = filter.to;
     if (from != null && to != null) {
@@ -662,46 +674,53 @@ class _EmptyState extends StatelessWidget {
       // Scrollable so the illustration and CTA survive a large text scale in a
       // short viewport instead of overflowing.
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(Space.xxl, Space.huge, Space.xxl, 0),
-        child: Column(
-          children: [
-            if (!filtered)
-              // The trail metaphor, drawn rather than iconified.
-              const CairnScene(size: 92)
-            else
-              Icon(Icons.search_off, size: 44, color: palette.inkTertiary),
-            const SizedBox(height: Space.xl),
-            Text(
-              filtered
-                  ? (searching ? 'No matches' : 'Nothing in this view')
-                  : 'Leave your first marker',
-              textAlign: TextAlign.center,
-              style: text.headlineSmall,
+        // The bottom leaves room to scroll clear of the record button, and the
+        // width keeps the text from running under it on a phone held sideways.
+        padding:
+            const EdgeInsets.fromLTRB(Space.xxl, Space.huge, Space.xxl, 112),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              children: [
+                if (!filtered)
+                  // The trail metaphor, drawn rather than iconified.
+                  const CairnScene(size: 92)
+                else
+                  Icon(Icons.search_off, size: 44, color: palette.inkTertiary),
+                const SizedBox(height: Space.xl),
+                Text(
+                  filtered
+                      ? (searching ? 'No matches' : 'Nothing in this view')
+                      : 'Leave your first marker',
+                  textAlign: TextAlign.center,
+                  style: text.headlineSmall,
+                ),
+                const SizedBox(height: Space.md),
+                Text(
+                  filtered
+                      ? 'Try widening the filters, or clearing them.'
+                      : 'A spoken thought, a practice run, a moment worth keeping. '
+                          'It stays on this phone, and it will be easy to find '
+                          'again.',
+                  textAlign: TextAlign.center,
+                  style: text.bodyMedium,
+                ),
+                const SizedBox(height: Space.xl),
+                if (filtered)
+                  OutlinedButton.icon(
+                    onPressed: onClear,
+                    icon: const Icon(Icons.close, size: 18),
+                    label: const Text('Clear filters'),
+                  )
+                else
+                  FilledButton(
+                    onPressed: onRecord,
+                    child: const Text('Record your first entry'),
+                  ),
+              ],
             ),
-            const SizedBox(height: Space.md),
-            Text(
-              filtered
-                  ? 'Try widening the filters, or clearing them.'
-                  : 'A spoken thought, a practice run, a moment worth keeping. '
-                      'It stays on this phone, and it will be easy to find '
-                      'again.',
-              textAlign: TextAlign.center,
-              style: text.bodyMedium,
-            ),
-            const SizedBox(height: Space.xl),
-            if (filtered)
-              OutlinedButton.icon(
-                onPressed: onClear,
-                icon: const Icon(Icons.close, size: 18),
-                label: const Text('Clear filters'),
-              )
-            else
-              FilledButton(
-                onPressed: onRecord,
-                child: const Text('Record your first entry'),
-              ),
-            const SizedBox(height: Space.huge),
-          ],
+          ),
         ),
       ),
     );

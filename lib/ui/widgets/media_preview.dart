@@ -140,7 +140,7 @@ class _VideoPreviewState extends State<_VideoPreview> {
   @override
   void dispose() {
     _controller?.removeListener(_enforceLoop);
-    _controller?.dispose();
+    _controller?.dispose().ignore();
     super.dispose();
   }
 
@@ -351,8 +351,8 @@ class _VideoPreviewState extends State<_VideoPreview> {
               speed: _speed,
               onSpeedChanged: _setSpeed,
               loop: _loop,
-              onSetLoopStart: () => setState(() => _loop =
-                  LoopRegion(startMs: value.position.inMilliseconds)),
+              onSetLoopStart: () => setState(() =>
+                  _loop = LoopRegion(startMs: value.position.inMilliseconds)),
               onSetLoopEnd: () {
                 final closed = closeLoop(
                   startMs: _loop!.startMs,
@@ -472,7 +472,9 @@ class _AudioPreviewState extends State<_AudioPreview> {
   @override
   void dispose() {
     _durationSub?.cancel();
-    _player.dispose();
+    // The native player is released first. What can still fail after that is
+    // just_audio closing its own streams, with nobody left listening to them.
+    _player.dispose().ignore();
     super.dispose();
   }
 
@@ -613,10 +615,14 @@ class _AudioPreviewState extends State<_AudioPreview> {
               Row(
                 children: [
                   IconButton.filled(
+                    // Said outright, or the app's icon colour wins over the
+                    // button's own and the symbol is dark on dark.
+                    style: IconButton.styleFrom(
+                      foregroundColor: theme.colorScheme.onPrimary,
+                    ),
                     iconSize: 30,
-                    tooltip: completed
-                        ? 'Play again'
-                        : (playing ? 'Pause' : 'Play'),
+                    tooltip:
+                        completed ? 'Play again' : (playing ? 'Pause' : 'Play'),
                     onPressed: () {
                       if (completed) {
                         // Restart rather than sitting at the end doing nothing.
@@ -672,11 +678,8 @@ class _AudioPreviewState extends State<_AudioPreview> {
                                     // assertion inside Slider.
                                     value:
                                         positionMs.clamp(0, totalMs).toDouble(),
-                                    max: totalMs <= 0
-                                        ? 1
-                                        : totalMs.toDouble(),
-                                    onChanged: (value) =>
-                                        _seek(value.round()),
+                                    max: totalMs <= 0 ? 1 : totalMs.toDouble(),
+                                    onChanged: (value) => _seek(value.round()),
                                   ),
                                   if (widget.markerOffsetsMs.isNotEmpty)
                                     Positioned.fill(
@@ -693,8 +696,7 @@ class _AudioPreviewState extends State<_AudioPreview> {
                                           child: MarkerTicks(
                                             offsetsMs: widget.markerOffsetsMs,
                                             durationMs: totalMs,
-                                            color:
-                                                theme.colorScheme.primary,
+                                            color: theme.colorScheme.primary,
                                           ),
                                         ),
                                       ),
@@ -750,8 +752,7 @@ class _AudioPreviewState extends State<_AudioPreview> {
                       // Told where the playhead is: clearing the clip reloads
                       // the file at 0:00, and nothing seeks afterwards here.
                       onClearLoop: () => _applyLoop(null, resumeAtMs: atMs),
-                      skipSilence:
-                          _skipSilenceSupported ? _skipSilence : null,
+                      skipSilence: _skipSilenceSupported ? _skipSilence : null,
                       onSkipSilenceChanged: _setSkipSilence,
                     );
                   },

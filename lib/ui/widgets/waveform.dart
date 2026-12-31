@@ -237,7 +237,6 @@ class _WaveformPainter extends CustomPainter {
       old.markerColor != markerColor;
 }
 
-
 /// The timeline under a video: a bar, the marker ticks, and a scrub gesture.
 ///
 /// Replaces `VideoProgressIndicator`, which had three problems here. Its bar is
@@ -316,6 +315,8 @@ class _VideoTimelineState extends State<VideoTimeline> {
 
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
+            // The slider above says all of this already.
+            excludeFromSemantics: true,
             // Tap up, for the reason given on [WaveformScrubber].
             onTapUp: (d) => widget.onSeek(at(d.localPosition)),
             onHorizontalDragStart: (d) => scrub(d.localPosition),
@@ -323,27 +324,29 @@ class _VideoTimelineState extends State<VideoTimeline> {
             onHorizontalDragEnd: (_) => finish(),
             onHorizontalDragCancel: finish,
             child: SizedBox(
-              height: 32,
+              height: 40,
               child: Center(
                 child: SizedBox(
                   height: 8,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(Radii.pill),
-                        child: LinearProgressIndicator(
-                          value: fraction,
-                          backgroundColor:
-                              theme.colorScheme.surfaceContainerHighest,
+                  child: ExcludeSemantics(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(Radii.pill),
+                          child: LinearProgressIndicator(
+                            value: fraction,
+                            backgroundColor:
+                                theme.colorScheme.surfaceContainerHighest,
+                          ),
                         ),
-                      ),
-                      MarkerTicks(
-                        offsetsMs: widget.markerOffsetsMs,
-                        durationMs: widget.durationMs,
-                        color: theme.colorScheme.onSurface,
-                      ),
-                    ],
+                        MarkerTicks(
+                          offsetsMs: widget.markerOffsetsMs,
+                          durationMs: widget.durationMs,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -376,9 +379,8 @@ class MarkerTicks extends StatelessWidget {
     if (durationMs <= 0 || offsetsMs.isEmpty) return const SizedBox.shrink();
     return CustomPaint(
       painter: _TicksPainter(
-        fractions: offsetsMs
-            .map((ms) => (ms / durationMs).clamp(0.0, 1.0))
-            .toList(),
+        fractions:
+            offsetsMs.map((ms) => (ms / durationMs).clamp(0.0, 1.0)).toList(),
         color: color,
       ),
     );

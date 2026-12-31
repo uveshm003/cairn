@@ -58,7 +58,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(Space.gutter, Space.sm, Space.sm, 0),
+              padding: const EdgeInsets.fromLTRB(
+                  Space.gutter, Space.sm, Space.sm, 0),
               child: Row(
                 children: [
                   const CairnMark(size: 22),
@@ -125,9 +126,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           height: 6,
                           margin: const EdgeInsets.symmetric(horizontal: 3),
                           decoration: BoxDecoration(
-                            color: i == _page
-                                ? palette.accent
-                                : palette.hairline,
+                            color:
+                                i == _page ? palette.accent : palette.hairline,
                             borderRadius: BorderRadius.circular(Radii.pill),
                           ),
                         ),
@@ -146,7 +146,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       // §10 ends on a CTA that drops into capture. The library's
                       // empty state carries the same action, so landing there is
                       // still one tap from recording.
-                      child: Text(last ? 'Record your first entry' : 'Continue'),
+                      child:
+                          Text(last ? 'Record your first entry' : 'Continue'),
                     ),
                   ),
                 ],
@@ -183,7 +184,12 @@ class _Page extends StatelessWidget {
             children: [
               Center(child: art),
               const SizedBox(height: Space.huge),
-              Text(title, style: text.displaySmall),
+              // Display type is large already. Doubled, one word no longer fits a
+              // small phone; the body below still takes the full setting.
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.5,
+                child: Text(title, style: text.displaySmall),
+              ),
               const SizedBox(height: Space.lg),
               Text(
                 body,
@@ -251,8 +257,8 @@ class _PrivatePainter extends CustomPainter {
 
     // The phone, left of centre.
     final phone = RRect.fromRectAndRadius(
-      Rect.fromLTWH(size.width * 0.10, size.height * 0.10,
-          size.width * 0.30, size.height * 0.80),
+      Rect.fromLTWH(size.width * 0.10, size.height * 0.10, size.width * 0.30,
+          size.height * 0.80),
       const Radius.circular(10),
     );
     canvas.drawRRect(phone, stroke);

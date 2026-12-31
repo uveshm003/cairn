@@ -57,7 +57,8 @@ class _LabScreenState extends State<LabScreen> {
     if (path == null || !mounted) return;
     setState(() {
       _sourcePath = path;
-      _sourceLabel = 'in-app capture (camera plugin, ResolutionPreset.veryHigh ~1080p)';
+      _sourceLabel =
+          'in-app capture (camera plugin, ResolutionPreset.veryHigh ~1080p)';
       _report = null;
       _error = null;
     });
@@ -66,10 +67,18 @@ class _LabScreenState extends State<LabScreen> {
   /// The only path that tests requirements.md S2's 300-500 MB claim: a clip the
   /// *native camera app* produced, at whatever bitrate the OEM chose.
   Future<void> _pickFromGallery() async {
-    final file = await ImagePicker().pickVideo(source: ImageSource.gallery);
+    final XFile? file;
+    try {
+      file = await ImagePicker().pickVideo(source: ImageSource.gallery);
+    } catch (e) {
+      // Refusing access to the photo library arrives as an exception.
+      if (mounted) setState(() => _error = '$e');
+      return;
+    }
     if (file == null || !mounted) return;
+    final path = file.path;
     setState(() {
-      _sourcePath = file.path;
+      _sourcePath = path;
       _sourceLabel = 'gallery pick (native camera app — tests the S2 baseline)';
       _report = null;
       _error = null;
@@ -150,93 +159,97 @@ class _LabScreenState extends State<LabScreen> {
             ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Milestone 1', style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Runs the S8 ladder (Small / Balanced / High) over one clip '
-                    'on this device. Bytes-out is arithmetic; what this actually '
-                    'measures is whether HEVC hardware encode exists here, how '
-                    'long it takes, and — once you play the outputs back — '
-                    'whether the bitrates look good enough.',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Milestone 1', style: theme.textTheme.titleMedium),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Runs the S8 ladder (Small / Balanced / High) over one clip '
+                      'on this device. Bytes-out is arithmetic; what this actually '
+                      'measures is whether HEVC hardware encode exists here, how '
+                      'long it takes, and — once you play the outputs back — '
+                      'whether the bitrates look good enough.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: _running ? null : _recordInApp,
-                  icon: const Icon(Icons.videocam),
-                  label: const Text('Record in-app'),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _running ? null : _recordInApp,
+                    icon: const Icon(Icons.videocam),
+                    label: const Text('Record in-app'),
+                  ),
                 ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _running ? null : _pickFromGallery,
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: const Text('Pick a clip'),
+                  ),
+                ),
+              ],
+            ),
+            if (_sourceLabel != null) ...[
+              const SizedBox(height: 12),
+              Text('Source: $_sourceLabel', style: theme.textTheme.bodySmall),
+            ],
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _sourcePath == null || _running ? null : _run,
+              icon: const Icon(Icons.play_arrow),
+              label: Text(_running ? 'Encoding…' : 'Run the ladder'),
+            ),
+            if (_running) ...[
+              const SizedBox(height: 16),
+              Text(
+                _currentRung == null
+                    ? 'Probing source…'
+                    : '${_currentRung!.label} — '
+                        '${(_progress * 100).toStringAsFixed(0)}%',
+                style: theme.textTheme.bodyMedium,
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _running ? null : _pickFromGallery,
-                  icon: const Icon(Icons.photo_library_outlined),
-                  label: const Text('Pick a clip'),
-                ),
+              const SizedBox(height: 8),
+              LinearProgressIndicator(value: _progress == 0 ? null : _progress),
+              const SizedBox(height: 8),
+              Text(
+                'Rungs run one at a time — parallel hardware encodes contend for '
+                'the same encoder and come out slower.',
+                style: theme.textTheme.bodySmall,
               ),
             ],
-          ),
-          if (_sourceLabel != null) ...[
-            const SizedBox(height: 12),
-            Text('Source: $_sourceLabel', style: theme.textTheme.bodySmall),
+            if (_error != null) ...[
+              const SizedBox(height: 16),
+              Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+            ],
+            if (_report != null) ...[
+              const SizedBox(height: 24),
+              _SourceSummary(report: _report!),
+              const SizedBox(height: 16),
+              for (final rung in _report!.rungs)
+                _RungCard(
+                  rung: rung,
+                  sourceDurationMs: _report!.source.durationMs,
+                  store: _store,
+                ),
+            ],
           ],
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: _sourcePath == null || _running ? null : _run,
-            icon: const Icon(Icons.play_arrow),
-            label: Text(_running ? 'Encoding…' : 'Run the ladder'),
-          ),
-          if (_running) ...[
-            const SizedBox(height: 16),
-            Text(
-              _currentRung == null
-                  ? 'Probing source…'
-                  : '${_currentRung!.label} — '
-                      '${(_progress * 100).toStringAsFixed(0)}%',
-              style: theme.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 8),
-            LinearProgressIndicator(value: _progress == 0 ? null : _progress),
-            const SizedBox(height: 8),
-            Text(
-              'Rungs run one at a time — parallel hardware encodes contend for '
-              'the same encoder and come out slower.',
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 16),
-            Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
-          ],
-          if (_report != null) ...[
-            const SizedBox(height: 24),
-            _SourceSummary(report: _report!),
-            const SizedBox(height: 16),
-            for (final rung in _report!.rungs)
-              _RungCard(
-                rung: rung,
-                sourceDurationMs: _report!.source.durationMs,
-                store: _store,
-              ),
-          ],
-        ],
+        ),
       ),
     );
   }
@@ -251,9 +264,8 @@ class _SourceSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = report.source;
     final theme = Theme.of(context);
-    final per30s = s.durationMs == 0
-        ? 0
-        : (s.sizeBytes * (30000 / s.durationMs)).round();
+    final per30s =
+        s.durationMs == 0 ? 0 : (s.sizeBytes * (30000 / s.durationMs)).round();
 
     return Card(
       child: Padding(
@@ -329,7 +341,8 @@ class _RungCard extends StatelessWidget {
               Text('Failed: ${rung.error}',
                   style: TextStyle(color: theme.colorScheme.error))
             else if (rung.integrityFailure != null)
-              Text('Integrity check failed: ${rung.integrityFailure}\n'
+              Text(
+                  'Integrity check failed: ${rung.integrityFailure}\n'
                   'Output discarded, original untouched.',
                   style: TextStyle(color: theme.colorScheme.error))
             else if (rung.skipped)

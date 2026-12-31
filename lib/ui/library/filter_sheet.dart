@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import '../../data/database.dart';
 import '../../data/library_queries.dart';
 import '../../domain/entry_filter.dart';
+import '../widgets/button_label.dart';
 import '../widgets/formatting.dart';
 
 Future<EntryFilter?> showFilterSheet(
@@ -130,6 +131,9 @@ class _FilterSheetState extends State<_FilterSheet> {
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.85,
+      // Room for the heading and the buttons at least. Dragged below that on a
+      // phone held sideways, they no longer fitted.
+      minChildSize: 0.6,
       maxChildSize: 0.95,
       builder: (context, scrollController) => Column(
         children: [
@@ -177,7 +181,8 @@ class _FilterSheetState extends State<_FilterSheet> {
                               avatar: const Icon(Icons.close, size: 16),
                               label: const Text('Any date'),
                               onPressed: () => setState(
-                                () => _draft = _draft.copyWith(clearDates: true),
+                                () =>
+                                    _draft = _draft.copyWith(clearDates: true),
                               ),
                             ),
                         ],
@@ -242,7 +247,8 @@ class _FilterSheetState extends State<_FilterSheet> {
                       for (final medium in Medium.values)
                         FilterChip(
                           avatar: Icon(iconForMedium(medium), size: 16),
-                          label: Text(medium == Medium.audio ? 'Audio' : 'Video'),
+                          label:
+                              Text(medium == Medium.audio ? 'Audio' : 'Video'),
                           selected: _draft.medium == medium,
                           onSelected: (selected) => setState(() {
                             _draft = selected
@@ -337,14 +343,14 @@ class _FilterSheetState extends State<_FilterSheet> {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Cancel'),
+                      child: const ButtonLabel('Cancel'),
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: FilledButton(
                       onPressed: () => Navigator.of(context).pop(_draft),
-                      child: Text(_draft.activeFacetCount == 0
+                      child: ButtonLabel(_draft.activeFacetCount == 0
                           ? 'Show all'
                           : 'Apply ${_draft.activeFacetCount}'),
                     ),

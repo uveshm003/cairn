@@ -18,6 +18,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show Rect;
 
 import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart' show Value;
@@ -105,6 +106,7 @@ class BackupService {
   /// file to the OS is not a network call by this app.
   Future<ExportResult> exportArchive({
     void Function(BackupProgress)? onProgress,
+
     /// Where to write the archive. Defaults to the OS temporary directory;
     /// injectable so the round-trip can be tested without a plugin host.
     Directory? outputDirectory,
@@ -140,11 +142,8 @@ class BackupService {
     };
 
     final tempDir = outputDirectory ?? await getTemporaryDirectory();
-    final stamp = DateTime.now()
-        .toIso8601String()
-        .replaceAll(':', '-')
-        .split('.')
-        .first;
+    final stamp =
+        DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
     final archivePath = p.join(tempDir.path, '$_archivePrefix$stamp.zip');
 
     // Each archive is a full second copy of the library, so an old one is not
@@ -183,7 +182,8 @@ class BackupService {
     }
 
     final size = await File(archivePath).length();
-    await _db.setSetting('lastExportAt', '${DateTime.now().millisecondsSinceEpoch}');
+    await _db.setSetting(
+        'lastExportAt', '${DateTime.now().millisecondsSinceEpoch}');
 
     return ExportResult(
       archivePath: archivePath,
@@ -201,7 +201,8 @@ class BackupService {
     Duration? olderThan,
   }) async {
     if (!directory.existsSync()) return;
-    final cutoff = olderThan == null ? null : DateTime.now().subtract(olderThan);
+    final cutoff =
+        olderThan == null ? null : DateTime.now().subtract(olderThan);
     for (final file in directory.listSync().whereType<File>()) {
       final name = p.basename(file.path);
       if (!name.startsWith(_archivePrefix) || !name.endsWith('.zip')) continue;
@@ -211,12 +212,16 @@ class BackupService {
   }
 
   /// Hands the archive to the OS share sheet so the user picks the destination.
-  Future<ShareResult> shareArchive(ExportResult result) {
+  ///
+  /// [origin] is where the share sheet points from. An iPad shows it as a
+  /// popover and refuses to open one without it.
+  Future<ShareResult> shareArchive(ExportResult result, {Rect? origin}) {
     return SharePlus.instance.share(
       ShareParams(
         files: [XFile(result.archivePath)],
         subject: 'Cairn backup',
         text: 'Cairn backup — ${result.entryCount} entries',
+        sharePositionOrigin: origin,
       ),
     );
   }

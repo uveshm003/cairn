@@ -11,6 +11,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
@@ -33,6 +34,11 @@ import 'review_screen.dart';
 const _chrome = Color(0xFF0B0B0C);
 const _chromeText = Color(0xFFF4F2EE);
 const _chromeMuted = Color(0xFF9A968F);
+
+/// For anything drawn straight onto the camera picture, which can be any
+/// brightness: grey text and a pale backing both vanish against a white wall.
+const _overPicture = Color(0xFFDAD6CF);
+const _overPictureBacking = Color(0x8C000000);
 
 class CaptureScreen extends StatefulWidget {
   const CaptureScreen({
@@ -192,8 +198,9 @@ class _CaptureScreenState extends State<CaptureScreen>
     );
     _ticker?.cancel();
     _amplitudeSub?.cancel();
-    _camera?.dispose();
-    _recorder?.dispose();
+    // Nothing is left to tell if letting go of the hardware fails.
+    _camera?.dispose().ignore();
+    _recorder?.dispose().ignore();
     super.dispose();
   }
 
@@ -343,15 +350,16 @@ class _CaptureScreenState extends State<CaptureScreen>
               description.lensDirection,
             );
       }
-    } on CameraException catch (e) {
+    } catch (e) {
       if (!mounted) return;
+      final reason = e is CameraException ? e.code : '$e';
       // Deliberately not `_error`: that replaces the viewfinder with the retry
       // panel, and the original camera is still open and working. `_error` only
       // clears on a full re-prepare, so one transient flip failure would strand
       // the screen. A snackbar says what happened and leaves capture usable.
       setState(() => _lens = current);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not switch camera (${e.code}).')),
+        SnackBar(content: Text('Could not switch camera ($reason).')),
       );
     }
   }
@@ -414,8 +422,8 @@ class _CaptureScreenState extends State<CaptureScreen>
         // up-front permissions screen.
         if (!await _audio.hasPermission()) {
           if (mounted) {
-            setState(() => _error =
-                'Cairn needs the microphone to record audio entries.');
+            setState(() =>
+                _error = 'Cairn needs the microphone to record audio entries.');
           }
           return;
         }
@@ -588,7 +596,7 @@ class _CaptureScreenState extends State<CaptureScreen>
         body: Stack(
           fit: StackFit.expand,
           children: [
-            _buildViewfinder(),
+            _buildPreview(),
             // Gradient scrims top and bottom so the chrome stays legible over any
             // frame, without a solid bar cropping the picture.
             const _Scrim(alignment: Alignment.topCenter),
@@ -597,8 +605,7 @@ class _CaptureScreenState extends State<CaptureScreen>
               child: Column(
                 children: [
                   _buildTopBar(),
-                  const Spacer(),
-                  _buildControls(),
+                  Expanded(child: LayoutBuilder(builder: _buildStage)),
                 ],
               ),
             ),
@@ -608,16 +615,51 @@ class _CaptureScreenState extends State<CaptureScreen>
     );
   }
 
-  Widget _buildViewfinder() {
+  /// The controls, and whatever stands in for a picture when there is none.
+  ///
+  /// Those get space of their own. Centred on the whole screen, the message about
+  /// a refused camera was under the timer on any phone held sideways, along with
+  /// the button for trying again.
+  Widget _buildStage(BuildContext context, BoxConstraints space) {
+    // Scrolls only when it has to, which is a small screen with large text.
+    // Reversed, so the record button is what stays in view.
+    final controls = SingleChildScrollView(
+      reverse: true,
+      child: _buildControls(),
+    );
+    if (space.maxWidth > space.maxHeight) {
+      return Row(
+        children: [
+          Expanded(child: _buildStandIn()),
+          SizedBox(
+            width: math.min(340, space.maxWidth / 2),
+            child: Center(child: controls),
+          ),
+        ],
+      );
+    }
+    return Column(
+      children: [
+        Expanded(child: _buildStandIn()),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: space.maxHeight * 0.7),
+          child: controls,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStandIn() {
     if (_error != null) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(Space.xxl),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Space.xxl,
+            vertical: Space.sm,
+          ),
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.videocam_off_outlined,
-                  size: 34, color: _chromeMuted),
+              Icon(Icons.videocam_off_outlined, size: 34, color: _chromeMuted),
               const SizedBox(height: Space.lg),
               Text(
                 _error!,
@@ -658,8 +700,14 @@ class _CaptureScreenState extends State<CaptureScreen>
       return _AudioStage(level: _level, recording: _recording);
     }
 
+    return const SizedBox.shrink();
+  }
+
+  Widget _buildPreview() {
     final camera = _camera;
-    if (camera == null) return const SizedBox.shrink();
+    if (camera == null || _error != null || _medium == Medium.audio) {
+      return const SizedBox.shrink();
+    }
     // Cover rather than contain: a letterboxed preview inside a dark screen
     // looks like a bug, and the crop matches what a camera app would show.
     return FittedBox(
@@ -685,27 +733,30 @@ class _CaptureScreenState extends State<CaptureScreen>
               color: _recording ? _chromeMuted : _chromeText,
             ),
             tooltip: 'Cancel',
-            onPressed: _recording || _busy
-                ? null
-                : () => Navigator.of(context).pop(),
+            onPressed:
+                _recording || _busy ? null : () => Navigator.of(context).pop(),
           ),
-          const Spacer(),
           // Type is the one thing worth changing mid-flow, so it sits front and
           // centre as a tappable pill rather than buried in a menu.
-          _TypePill(
-            label: _type.name,
-            accent: accent,
-            enabled: !_recording && !_busy,
-            onTap: () async {
-              final picked = await showTypePicker(
-                context,
-                current: _type,
-                forMedium: _medium,
-              );
-              if (picked != null && mounted) setState(() => _type = picked);
-            },
+          Expanded(
+            child: Center(
+              child: _TypePill(
+                label: _type.name,
+                accent: accent,
+                enabled: !_recording && !_busy,
+                onTap: () async {
+                  final picked = await showTypePicker(
+                    context,
+                    current: _type,
+                    forMedium: _medium,
+                  );
+                  if (picked != null && mounted) {
+                    setState(() => _type = picked);
+                  }
+                },
+              ),
+            ),
           ),
-          const Spacer(),
           // Occupies the close button's mirror position, so the type pill stays
           // centred whether or not the device can flip.
           SizedBox(
@@ -741,7 +792,8 @@ class _CaptureScreenState extends State<CaptureScreen>
     final canRecord = _error == null && !_initialising && !_busy;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Space.gutter, 0, Space.gutter, Space.xl),
+      padding:
+          const EdgeInsets.fromLTRB(Space.gutter, 0, Space.gutter, Space.xl),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -749,19 +801,25 @@ class _CaptureScreenState extends State<CaptureScreen>
           // thing, and removing it keeps the running screen quiet.
           _FadeSlot(
             visible: !_recording,
-            child: _MediumToggle(
-              medium: _medium,
-              onChanged: _switchMedium,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: _MediumToggle(
+                medium: _medium,
+                onChanged: _switchMedium,
+              ),
             ),
           ),
           const SizedBox(height: Space.lg),
-          _TimeReadout(
-            elapsedMs: _elapsed.inMilliseconds,
-            maxMs: _maxMs,
-            progress: _progress,
-            recording: _recording,
-            nearLimit: _nearLimit,
-            remainingMs: remaining,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: _TimeReadout(
+              elapsedMs: _elapsed.inMilliseconds,
+              maxMs: _maxMs,
+              progress: _progress,
+              recording: _recording,
+              nearLimit: _nearLimit,
+              remainingMs: remaining,
+            ),
           ),
           const SizedBox(height: Space.lg),
           // The mark button sits beside the record button rather than above it,
@@ -862,9 +920,9 @@ class _TypePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Opacity(
-      opacity: enabled ? 1 : 0.5,
+      opacity: enabled ? 1 : 0.7,
       child: Material(
-        color: Colors.white.withValues(alpha: 0.12),
+        color: _overPictureBacking,
         borderRadius: BorderRadius.circular(Radii.pill),
         child: InkWell(
           borderRadius: BorderRadius.circular(Radii.pill),
@@ -872,7 +930,7 @@ class _TypePill extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: Space.md + 2,
-              vertical: Space.sm,
+              vertical: Space.md,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -880,16 +938,21 @@ class _TypePill extends StatelessWidget {
                 Container(
                   width: 7,
                   height: 7,
-                  decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+                  decoration:
+                      BoxDecoration(color: accent, shape: BoxShape.circle),
                 ),
                 const SizedBox(width: Space.sm),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontFamily: CairnType.body,
-                    color: _chromeText,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w500,
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: CairnType.body,
+                      color: _chromeText,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
                 const SizedBox(width: Space.xs),
@@ -927,9 +990,7 @@ class _MarkButton extends StatelessWidget {
       // S14 asks for labels on the recording controls. The count is spoken too,
       // because it is the only confirmation a screen-reader user gets that the
       // tap landed.
-      label: count == 0
-          ? 'Add marker'
-          : 'Add marker, $count so far',
+      label: count == 0 ? 'Add marker' : 'Add marker, $count so far',
       // Excluded like _SpeedButton's: the count is already in the label above,
       // and without this the inner Text contributes a second node so the number
       // is read out twice.
@@ -993,7 +1054,7 @@ class _MediumToggle extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.10),
+        color: _overPictureBacking,
         borderRadius: BorderRadius.circular(Radii.pill),
       ),
       child: Row(
@@ -1027,33 +1088,37 @@ class _ToggleSegment extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: Motion.fast,
-        padding: const EdgeInsets.symmetric(
-          horizontal: Space.md + 2,
-          vertical: Space.sm - 1,
-        ),
-        decoration: BoxDecoration(
-          color: selected ? _chromeText : Colors.transparent,
-          borderRadius: BorderRadius.circular(Radii.pill),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: selected ? _chrome : _chromeMuted),
-            const SizedBox(width: Space.xs + 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontFamily: CairnType.body,
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: selected ? _chrome : _chromeMuted,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: Motion.fast,
+          padding: const EdgeInsets.symmetric(
+            horizontal: Space.md + 2,
+            vertical: Space.md,
+          ),
+          decoration: BoxDecoration(
+            color: selected ? _chromeText : Colors.transparent,
+            borderRadius: BorderRadius.circular(Radii.pill),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: selected ? _chrome : _overPicture),
+              const SizedBox(width: Space.xs + 2),
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: CairnType.body,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: selected ? _chrome : _overPicture,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1086,40 +1151,48 @@ class _TimeReadout extends StatelessWidget {
     return Column(
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
+          mainAxisSize: MainAxisSize.min,
           children: [
+            // Outside the row below: that one lines up by baseline, and a plain box
+            // has none, so the dot hung level with the top of the digits.
             if (recording) ...[
               Container(
                 width: 7,
                 height: 7,
-                decoration: BoxDecoration(color: record, shape: BoxShape.circle),
+                decoration:
+                    BoxDecoration(color: record, shape: BoxShape.circle),
               ),
               const SizedBox(width: Space.sm),
             ],
-            Text(
-              formatClock(elapsedMs),
-              style: TextStyle(
-                fontFamily: CairnType.body,
-                fontSize: 32,
-                height: 1.1,
-                fontWeight: FontWeight.w500,
-                letterSpacing: 0.5,
-                color: warn ? record : _chromeText,
-                // Tabular, so the readout does not jitter as digits change.
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            Text(
-              ' / ${formatClock(maxMs)}',
-              style: const TextStyle(
-                fontFamily: CairnType.body,
-                fontSize: 14,
-                fontWeight: FontWeight.w400,
-                color: _chromeMuted,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  formatClock(elapsedMs),
+                  style: TextStyle(
+                    fontFamily: CairnType.body,
+                    fontSize: 32,
+                    height: 1.1,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.5,
+                    color: warn ? record : _chromeText,
+                    // Tabular, so the readout does not jitter as digits change.
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  ' / ${formatClock(maxMs)}',
+                  style: const TextStyle(
+                    fontFamily: CairnType.body,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
+                    color: _overPicture,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -1178,18 +1251,32 @@ class _AudioStage extends StatelessWidget {
   /// A fixed envelope, scaled by the live level, so the meter reads as one
   /// waveform rather than 15 unrelated bars.
   static const _envelope = [
-    0.22, 0.34, 0.46, 0.58, 0.72, 0.86, 0.95, 1.0,
-    0.95, 0.86, 0.72, 0.58, 0.46, 0.34, 0.22,
+    0.22,
+    0.34,
+    0.46,
+    0.58,
+    0.72,
+    0.86,
+    0.95,
+    1.0,
+    0.95,
+    0.86,
+    0.72,
+    0.58,
+    0.46,
+    0.34,
+    0.22,
   ];
 
   @override
   Widget build(BuildContext context) {
     final accent = context.palette.accent;
-    return ColoredBox(
-      color: _chrome,
-      child: Center(
+    return Center(
+      // Shrinks rather than runs into the controls when there is little height.
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
               height: 120,

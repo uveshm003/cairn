@@ -116,6 +116,8 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        // Large text needs more height than a small phone has.
+        scrollable: true,
         title: const Text('Move to trash?'),
         content: const Text(
           'It stays in the trash so you can restore it, and the file is only '
@@ -231,136 +233,141 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
                     const SizedBox(width: Space.xs),
                   ],
           ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(
-              Space.gutter,
-              0,
-              Space.gutter,
-              Space.huge,
-            ),
-            children: [
-              if (missing)
-                // §9's orphan case, stated honestly rather than shown as a
-                // broken player: the row survived but its file did not.
-                _Notice(
-                  icon: Icons.link_off,
-                  message: 'The media file for this entry is missing. Its note '
-                      'and tags are intact, but there is nothing to play.',
-                )
-              else
-                // Watched rather than read once, so removing a marker in edit
-                // mode updates the ticks and the jump row immediately.
-                StreamBuilder<List<MarkerRow>>(
-                  stream: _markerStream,
-                  builder: (context, snapshot) {
-                    final markers = snapshot.data ?? const <MarkerRow>[];
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        MediaPreview(
-                          // Resolved from the stored relative path (§9).
-                          path: scope.store.resolve(entry.filePath),
-                          medium: entry.medium,
-                          durationMs: entry.durationMs,
-                          markerOffsetsMs:
-                              markers.map((m) => m.offsetMs).toList(),
-                          amplitudeEnvelope: entry.amplitudeEnvelope,
-                          // The detail screen is where an entry gets *replayed*,
-                          // so this is the one place the transport row belongs.
-                          transport: true,
-                        ),
-                        // Removal lives behind edit mode rather than on the
-                        // playback chips: those are for jumping, and a delete
-                        // affordance beside a seek target invites the wrong tap.
-                        if (_editing && markers.isNotEmpty) ...[
-                          const SizedBox(height: Space.lg),
-                          MarkerReview(
-                            offsetsMs:
+          // The sides only: held sideways, the camera cutout is over the content.
+          body: SafeArea(
+            top: false,
+            bottom: false,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(
+                Space.gutter,
+                0,
+                Space.gutter,
+                Space.huge,
+              ),
+              children: [
+                if (missing)
+                  // §9's orphan case, stated honestly rather than shown as a
+                  // broken player: the row survived but its file did not.
+                  _Notice(
+                    icon: Icons.link_off,
+                    message:
+                        'The media file for this entry is missing. Its note '
+                        'and tags are intact, but there is nothing to play.',
+                  )
+                else
+                  // Watched rather than read once, so removing a marker in edit
+                  // mode updates the ticks and the jump row immediately.
+                  StreamBuilder<List<MarkerRow>>(
+                    stream: _markerStream,
+                    builder: (context, snapshot) {
+                      final markers = snapshot.data ?? const <MarkerRow>[];
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          MediaPreview(
+                            // Resolved from the stored relative path (§9).
+                            path: scope.store.resolve(entry.filePath),
+                            medium: entry.medium,
+                            durationMs: entry.durationMs,
+                            markerOffsetsMs:
                                 markers.map((m) => m.offsetMs).toList(),
-                            enabled: true,
-                            onRemove: (offset) => _removeMarker(
-                              markers.firstWhere((m) => m.offsetMs == offset),
-                            ),
+                            amplitudeEnvelope: entry.amplitudeEnvelope,
+                            // The detail screen is where an entry gets *replayed*,
+                            // so this is the one place the transport row belongs.
+                            transport: true,
                           ),
+                          // Removal lives behind edit mode rather than on the
+                          // playback chips: those are for jumping, and a delete
+                          // affordance beside a seek target invites the wrong tap.
+                          if (_editing && markers.isNotEmpty) ...[
+                            const SizedBox(height: Space.lg),
+                            MarkerReview(
+                              offsetsMs:
+                                  markers.map((m) => m.offsetMs).toList(),
+                              enabled: true,
+                              onRemove: (offset) => _removeMarker(
+                                markers.firstWhere((m) => m.offsetMs == offset),
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
-                    );
-                  },
-                ),
-              const SizedBox(height: Space.xl),
-
-              if (_editing) ...[
-                TextField(
-                  controller: _titleController,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: InputDecoration(
-                    labelText: 'Title',
-                    hintText: autoTitle(typeName, entry.recordedAt),
+                      );
+                    },
                   ),
-                ),
-                const SizedBox(height: Space.lg),
-                TextField(
-                  controller: _noteController,
-                  minLines: 4,
-                  maxLines: 10,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: const InputDecoration(
-                    labelText: 'Note',
-                    alignLabelWithHint: true,
-                  ),
-                ),
                 const SizedBox(height: Space.xl),
-                TagEditor(
-                  selected: _tagNames,
-                  onChanged: (tags) => setState(() => _tagNames = tags),
-                ),
-              ] else ...[
-                // Type and medium as a quiet caption above the title, so the
-                // title itself gets to be the loudest thing on the page.
-                Row(
-                  children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration:
-                          BoxDecoration(color: accent, shape: BoxShape.circle),
+                if (_editing) ...[
+                  TextField(
+                    controller: _titleController,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: InputDecoration(
+                      labelText: 'Title',
+                      hintText: autoTitle(typeName, entry.recordedAt),
                     ),
-                    const SizedBox(width: Space.sm),
-                    Text(
-                      typeName.toUpperCase(),
-                      style: CairnType.eyebrow(palette).copyWith(color: accent),
+                  ),
+                  const SizedBox(height: Space.lg),
+                  TextField(
+                    controller: _noteController,
+                    minLines: 4,
+                    maxLines: 10,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(
+                      labelText: 'Note',
+                      alignLabelWithHint: true,
                     ),
-                    const SizedBox(width: Space.md),
-                    Icon(iconForMedium(entry.medium),
-                        size: 13, color: palette.inkTertiary),
-                    const SizedBox(width: Space.xs + 1),
-                    Text(
-                      entry.medium == Medium.audio ? 'AUDIO' : 'VIDEO',
-                      style: CairnType.eyebrow(palette),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: Space.md),
-                Text(
-                  displayTitle(entry, typeName),
-                  style: text.headlineMedium,
-                ),
-                const SizedBox(height: Space.sm),
-                Text(
-                  formatWhen(entry.recordedAt),
-                  style: text.bodySmall?.copyWith(color: palette.inkTertiary),
-                ),
-                if (entry.note != null && entry.note!.trim().isNotEmpty) ...[
+                  ),
                   const SizedBox(height: Space.xl),
-                  Text(entry.note!, style: text.bodyLarge),
+                  TagEditor(
+                    selected: _tagNames,
+                    onChanged: (tags) => setState(() => _tagNames = tags),
+                  ),
+                ] else ...[
+                  // Type and medium as a quiet caption above the title, so the
+                  // title itself gets to be the loudest thing on the page.
+                  Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                            color: accent, shape: BoxShape.circle),
+                      ),
+                      const SizedBox(width: Space.sm),
+                      Text(
+                        typeName.toUpperCase(),
+                        style:
+                            CairnType.eyebrow(palette).copyWith(color: accent),
+                      ),
+                      const SizedBox(width: Space.md),
+                      Icon(iconForMedium(entry.medium),
+                          size: 13, color: palette.inkTertiary),
+                      const SizedBox(width: Space.xs + 1),
+                      Text(
+                        entry.medium == Medium.audio ? 'AUDIO' : 'VIDEO',
+                        style: CairnType.eyebrow(palette),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: Space.md),
+                  Text(
+                    displayTitle(entry, typeName),
+                    style: text.headlineMedium,
+                  ),
+                  const SizedBox(height: Space.sm),
+                  Text(
+                    formatWhen(entry.recordedAt),
+                    style: text.bodySmall?.copyWith(color: palette.inkTertiary),
+                  ),
+                  if (entry.note != null && entry.note!.trim().isNotEmpty) ...[
+                    const SizedBox(height: Space.xl),
+                    Text(entry.note!, style: text.bodyLarge),
+                  ],
+                  const SizedBox(height: Space.xl),
+                  _TagList(entryId: entry.id),
                 ],
-                const SizedBox(height: Space.xl),
-                _TagList(entryId: entry.id),
+                const SizedBox(height: Space.xxl),
+                _Details(entry: entry),
               ],
-
-              const SizedBox(height: Space.xxl),
-              _Details(entry: entry),
-            ],
+            ),
           ),
         );
       },
@@ -468,7 +475,8 @@ class _Details extends StatelessWidget {
                     children: [
                       Text(
                         '${formatBytes(saved)} saved',
-                        style: text.titleMedium?.copyWith(color: palette.accent),
+                        style:
+                            text.titleMedium?.copyWith(color: palette.accent),
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -531,14 +539,12 @@ class _Row extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Text(
-              label,
-              style: text.bodySmall?.copyWith(color: palette.inkTertiary),
-            ),
+          Text(
+            label,
+            style: text.bodySmall?.copyWith(color: palette.inkTertiary),
           ),
+          const SizedBox(width: Space.lg),
           Expanded(
-            flex: 2,
             child: Text(
               value,
               textAlign: TextAlign.right,

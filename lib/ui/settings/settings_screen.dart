@@ -9,6 +9,7 @@ import '../../app.dart';
 import '../../backup/backup_service.dart';
 import '../../data/database.dart';
 import '../../domain/encoding_profile.dart';
+import '../../media/media_store.dart';
 import '../lab/lab_screen.dart';
 import '../widgets/formatting.dart';
 import 'storage_screen.dart';
@@ -33,194 +34,193 @@ class _SettingsScreenState extends State<SettingsScreen> {
       appBar: AppBar(title: const Text('Settings')),
       body: Stack(
         children: [
-          ListView(
-            padding: const EdgeInsets.only(bottom: 40),
-            children: [
-              const _SectionHeader('Capture'),
-              FutureBuilder<List<EntryTypeRow>>(
-                future: scope.db.allTypes(),
-                builder: (context, snapshot) {
-                  final types = snapshot.data ?? const <EntryTypeRow>[];
-                  return ValueListenableBuilder<int?>(
-                    valueListenable: settings.defaultTypeId,
-                    builder: (context, selected, _) {
-                      // Empty on the first frame, before the query answers.
-                      if (types.isEmpty) return const SizedBox.shrink();
-                      final type = types.firstWhere(
-                        (t) => t.id == selected,
-                        orElse: () => types.first,
-                      );
-                      return ListTile(
-                        leading: const Icon(Icons.category_outlined),
-                        title: const Text('Default type'),
-                        subtitle: Text(type.name),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _pickDefaultType(types, type),
-                      );
-                    },
-                  );
-                },
-              ),
-              ValueListenableBuilder<ProfileKind?>(
-                valueListenable: settings.profileOverride,
-                builder: (context, override, _) => ListTile(
-                  leading: const Icon(Icons.compress),
-                  title: const Text('Quality'),
-                  subtitle: Text(
-                    override == null
-                        // The intended path: S8 says the type decides, and the
-                        // user never has to think about bitrate.
-                        ? 'Chosen by entry type'
-                        : '${EncodingProfile.of(override).label} for everything',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _pickProfile,
+          SafeArea(
+            top: false,
+            bottom: false,
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 40),
+              children: [
+                const _SectionHeader('Capture'),
+                FutureBuilder<List<EntryTypeRow>>(
+                  future: scope.db.allTypes(),
+                  builder: (context, snapshot) {
+                    final types = snapshot.data ?? const <EntryTypeRow>[];
+                    return ValueListenableBuilder<int?>(
+                      valueListenable: settings.defaultTypeId,
+                      builder: (context, selected, _) {
+                        // Empty on the first frame, before the query answers.
+                        if (types.isEmpty) return const SizedBox.shrink();
+                        final type = types.firstWhere(
+                          (t) => t.id == selected,
+                          orElse: () => types.first,
+                        );
+                        return ListTile(
+                          leading: const Icon(Icons.category_outlined),
+                          title: const Text('Default type'),
+                          subtitle: Text(type.name),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _pickDefaultType(types, type),
+                        );
+                      },
+                    );
+                  },
                 ),
-              ),
-              ValueListenableBuilder<int>(
-                valueListenable: settings.hardCapMs,
-                builder: (context, cap, _) => ListTile(
-                  leading: const Icon(Icons.timer_outlined),
-                  title: const Text('Maximum length'),
-                  subtitle: Text(
-                    '${formatDuration(cap)} — a ceiling across all types',
+                ValueListenableBuilder<ProfileKind?>(
+                  valueListenable: settings.profileOverride,
+                  builder: (context, override, _) => ListTile(
+                    leading: const Icon(Icons.compress),
+                    title: const Text('Quality'),
+                    subtitle: Text(
+                      override == null
+                          // The intended path: S8 says the type decides, and the
+                          // user never has to think about bitrate.
+                          ? 'Chosen by entry type'
+                          : '${EncodingProfile.of(override).label} for everything',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _pickProfile,
                   ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _pickHardCap,
                 ),
-              ),
-              ValueListenableBuilder<bool>(
-                valueListenable: settings.keepOriginals,
-                builder: (context, keep, _) => SwitchListTile(
-                  secondary: const Icon(Icons.save_outlined),
-                  title: const Text('Keep uncompressed originals'),
+                ValueListenableBuilder<int>(
+                  valueListenable: settings.hardCapMs,
+                  builder: (context, cap, _) => ListTile(
+                    leading: const Icon(Icons.timer_outlined),
+                    title: const Text('Maximum length'),
+                    subtitle: Text(
+                      '${formatDuration(cap)} — a ceiling across all types',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _pickHardCap,
+                  ),
+                ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: settings.keepOriginals,
+                  builder: (context, keep, _) => SwitchListTile(
+                    secondary: const Icon(Icons.save_outlined),
+                    title: const Text('Keep originals'),
+                    subtitle: const Text(
+                      'The full-size files. Off by default — keeping them undoes '
+                      'the space saving.',
+                    ),
+                    value: keep,
+                    onChanged: settings.setKeepOriginals,
+                  ),
+                ),
+                const _SectionHeader('Privacy'),
+                ValueListenableBuilder<bool>(
+                  valueListenable: settings.locationEnabled,
+                  builder: (context, enabled, _) => SwitchListTile(
+                    secondary: const Icon(Icons.location_on_outlined),
+                    title: const Text('Record location'),
+                    subtitle: const Text(
+                      'Off by default. Stored on this device only, like '
+                      'everything else.',
+                    ),
+                    value: enabled,
+                    onChanged: settings.setLocationEnabled,
+                  ),
+                ),
+                const ListTile(
+                  leading: Icon(Icons.cloud_off),
+                  title: Text('No network access'),
+                  subtitle: Text(
+                    'Cairn makes no network requests. Nothing is uploaded, and '
+                    'there is no account to sign in to.',
+                  ),
+                ),
+                const _SectionHeader('Storage'),
+                ListTile(
+                  leading: const Icon(Icons.pie_chart_outline),
+                  title: const Text('Storage usage'),
+                  subtitle: const Text('What is taking up space, and how much '
+                      'compression has saved'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const StorageScreen(),
+                  )),
+                ),
+                ValueListenableBuilder<int>(
+                  valueListenable: settings.trashRetentionDays,
+                  builder: (context, days, _) => ListTile(
+                    leading: const Icon(Icons.auto_delete_outlined),
+                    title: const Text('Empty trash after'),
+                    subtitle: Text('$days days'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _pickRetention,
+                  ),
+                ),
+                const _SectionHeader('Backup'),
+                ValueListenableBuilder<DateTime?>(
+                  valueListenable: settings.lastBackupAt,
+                  builder: (context, last, _) => ListTile(
+                    leading: const Icon(Icons.ios_share),
+                    title: const Text('Export everything'),
+                    subtitle: Text(
+                      last == null
+                          // Blunt on purpose: this is the only safety net there is.
+                          ? 'Never exported. You are the only backup.'
+                          : 'Last export ${formatWhen(last)}',
+                    ),
+                    onTap: _export,
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.download_outlined),
+                  title: const Text('Import from a backup'),
+                  subtitle: const Text('Restore entries from a Cairn zip'),
+                  onTap: _import,
+                ),
+                const _SectionHeader('Appearance'),
+                ValueListenableBuilder<ThemeMode>(
+                  valueListenable: settings.themeMode,
+                  builder: (context, mode, _) => ListTile(
+                    leading: const Icon(Icons.contrast),
+                    title: const Text('Theme'),
+                    subtitle: Text(switch (mode) {
+                      ThemeMode.light => 'Light',
+                      ThemeMode.dark => 'Dark',
+                      ThemeMode.system => 'Match the system',
+                    }),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _pickTheme,
+                  ),
+                ),
+                const _SectionHeader('Maintenance'),
+                ListTile(
+                  leading: const Icon(Icons.healing_outlined),
+                  title: const Text('Check for orphaned files'),
                   subtitle: const Text(
-                    'Off by default — keeping them undoes the space saving.',
+                    'Finds media with no entry, and entries with no media',
                   ),
-                  value: keep,
-                  onChanged: settings.setKeepOriginals,
+                  onTap: _runOrphanSweep,
                 ),
-              ),
-
-              const _SectionHeader('Privacy'),
-              ValueListenableBuilder<bool>(
-                valueListenable: settings.locationEnabled,
-                builder: (context, enabled, _) => SwitchListTile(
-                  secondary: const Icon(Icons.location_on_outlined),
-                  title: const Text('Record location'),
+                ListTile(
+                  leading: const Icon(Icons.manage_search),
+                  title: const Text('Rebuild search index'),
+                  subtitle: const Text('If search results look wrong'),
+                  onTap: _rebuildIndex,
+                ),
+                ListTile(
+                  leading: const Icon(Icons.science_outlined),
+                  title: const Text('Compression lab'),
                   subtitle: const Text(
-                    'Off by default. Stored on this device only, like '
-                    'everything else.',
+                    'Developer tool: measure the encoding ladder on this device',
                   ),
-                  value: enabled,
-                  onChanged: settings.setLocationEnabled,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const LabScreen()),
+                  ),
                 ),
-              ),
-              const ListTile(
-                leading: Icon(Icons.cloud_off),
-                title: Text('No network access'),
-                subtitle: Text(
-                  'Cairn makes no network requests. Nothing is uploaded, and '
-                  'there is no account to sign in to.',
-                ),
-              ),
-
-              const _SectionHeader('Storage'),
-              ListTile(
-                leading: const Icon(Icons.pie_chart_outline),
-                title: const Text('Storage usage'),
-                subtitle: const Text('What is taking up space, and how much '
-                    'compression has saved'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => const StorageScreen(),
-                )),
-              ),
-              ValueListenableBuilder<int>(
-                valueListenable: settings.trashRetentionDays,
-                builder: (context, days, _) => ListTile(
-                  leading: const Icon(Icons.auto_delete_outlined),
-                  title: const Text('Empty trash after'),
-                  subtitle: Text('$days days'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _pickRetention,
-                ),
-              ),
-
-              const _SectionHeader('Backup'),
-              ValueListenableBuilder<DateTime?>(
-                valueListenable: settings.lastBackupAt,
-                builder: (context, last, _) => ListTile(
-                  leading: const Icon(Icons.ios_share),
-                  title: const Text('Export everything'),
+                const _SectionHeader('About'),
+                const ListTile(
+                  leading: Icon(Icons.terrain_outlined),
+                  title: Text('Cairn'),
                   subtitle: Text(
-                    last == null
-                        // Blunt on purpose: this is the only safety net there is.
-                        ? 'Never exported. You are the only backup.'
-                        : 'Last export ${formatWhen(last)}',
+                    'A cairn is the small stack of stones walkers leave to mark a '
+                    'trail, so they can find the way back.',
                   ),
-                  onTap: _export,
                 ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.download_outlined),
-                title: const Text('Import from a backup'),
-                subtitle: const Text('Restore entries from a Cairn zip'),
-                onTap: _import,
-              ),
-
-              const _SectionHeader('Appearance'),
-              ValueListenableBuilder<ThemeMode>(
-                valueListenable: settings.themeMode,
-                builder: (context, mode, _) => ListTile(
-                  leading: const Icon(Icons.contrast),
-                  title: const Text('Theme'),
-                  subtitle: Text(switch (mode) {
-                    ThemeMode.light => 'Light',
-                    ThemeMode.dark => 'Dark',
-                    ThemeMode.system => 'Match the system',
-                  }),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _pickTheme,
-                ),
-              ),
-
-              const _SectionHeader('Maintenance'),
-              ListTile(
-                leading: const Icon(Icons.healing_outlined),
-                title: const Text('Check for orphaned files'),
-                subtitle: const Text(
-                  'Finds media with no entry, and entries with no media',
-                ),
-                onTap: _runOrphanSweep,
-              ),
-              ListTile(
-                leading: const Icon(Icons.manage_search),
-                title: const Text('Rebuild search index'),
-                subtitle: const Text('If search results look wrong'),
-                onTap: _rebuildIndex,
-              ),
-              ListTile(
-                leading: const Icon(Icons.science_outlined),
-                title: const Text('Compression lab'),
-                subtitle: const Text(
-                  'Developer tool: measure the encoding ladder on this device',
-                ),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const LabScreen()),
-                ),
-              ),
-
-              const _SectionHeader('About'),
-              const ListTile(
-                leading: Icon(Icons.terrain_outlined),
-                title: Text('Cairn'),
-                subtitle: Text(
-                  'A cairn is the small stack of stones walkers leave to mark a '
-                  'trail, so they can find the way back.',
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
           if (_busy)
             Positioned.fill(
@@ -261,6 +261,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           for (final type in types)
             SimpleDialogOption(
+              // The tile inside has padding of its own.
+              padding: EdgeInsets.zero,
               onPressed: () => Navigator.of(context).pop(type),
               child: ListTile(
                 title: Text(type.name),
@@ -284,6 +286,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: const Text('Quality'),
         children: [
           SimpleDialogOption(
+            // The tile inside has padding of its own.
+            padding: EdgeInsets.zero,
             onPressed: () => Navigator.of(context).pop('auto'),
             child: const ListTile(
               title: Text('Chosen by entry type'),
@@ -292,6 +296,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           for (final profile in EncodingProfile.ladder)
             SimpleDialogOption(
+              // The tile inside has padding of its own.
+              padding: EdgeInsets.zero,
               onPressed: () => Navigator.of(context).pop(profile.kind),
               child: ListTile(
                 title: Text(profile.label),
@@ -316,6 +322,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           for (final minutes in options)
             SimpleDialogOption(
+              // The tile inside has padding of its own.
+              padding: EdgeInsets.zero,
               onPressed: () => Navigator.of(context).pop(minutes),
               child: ListTile(title: Text('$minutes minutes')),
             ),
@@ -335,6 +343,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           for (final days in options)
             SimpleDialogOption(
+              // The tile inside has padding of its own.
+              padding: EdgeInsets.zero,
               onPressed: () => Navigator.of(context).pop(days),
               child: ListTile(title: Text('$days days')),
             ),
@@ -353,6 +363,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           for (final mode in ThemeMode.values)
             SimpleDialogOption(
+              // The tile inside has padding of its own.
+              padding: EdgeInsets.zero,
               onPressed: () => Navigator.of(context).pop(mode),
               child: ListTile(
                 title: Text(switch (mode) {
@@ -388,13 +400,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _export() async {
     final scope = AppScope.of(context);
     final service = BackupService(scope.db, scope.store);
+    // The middle of the screen: by the time the archive is ready the row that was
+    // tapped may have scrolled away.
+    final origin = Rect.fromCenter(
+      center: MediaQuery.sizeOf(context).center(Offset.zero),
+      width: 1,
+      height: 1,
+    );
     _setBusy('Preparing export…');
     try {
       final result = await service.exportArchive(
         onProgress: (p) => _setBusy(p.message),
       );
       _setBusy(null);
-      final shared = await service.shareArchive(result);
+      final shared = await service.shareArchive(result, origin: origin);
       if (shared.status == ShareResultStatus.dismissed) {
         // Closing the sheet leaves the archive in a cache the OS will clear, so
         // it is not a backup and must not be recorded as one.
@@ -414,6 +433,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final mode = await showDialog<ImportMode>(
       context: context,
       builder: (context) => AlertDialog(
+        // Large text needs more height than a small phone has.
+        scrollable: true,
         title: const Text('Import a backup'),
         content: const Text(
           'Merge adds anything missing and leaves what you already have alone. '
@@ -438,8 +459,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mode == null || !mounted) return;
 
     // file_picker 12 is federated: static methods, and no FilePickerResult.
-    final picked = await FilePicker.pickFile(type: FileType.any);
-    final path = picked?.path;
+    final String? path;
+    try {
+      path = (await FilePicker.pickFile(type: FileType.any))?.path;
+    } catch (e) {
+      _toast('Could not open the file picker: $e');
+      return;
+    }
     if (path == null || !mounted) return;
 
     final scope = AppScope.of(context);
@@ -467,9 +493,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  /// Runs [work] behind the busy card, which always comes down again. It covers
+  /// the whole screen, so one left up by an error is an app that has stopped.
+  Future<void> _whileBusy(String message, Future<void> Function() work) async {
+    _setBusy(message);
+    try {
+      await work();
+    } catch (e) {
+      _toast('That did not work: $e');
+    } finally {
+      _setBusy(null);
+    }
+  }
+
   Future<void> _runOrphanSweep() async {
+    OrphanReport? report;
+    await _whileBusy('Checking files…', () async {
+      report = await _findOrphans();
+    });
+    final found = report;
+    if (found == null || !mounted) return;
+    await _showOrphans(found);
+  }
+
+  Future<OrphanReport> _findOrphans() async {
     final scope = AppScope.of(context);
-    _setBusy('Checking files…');
 
     final entries = await scope.db.allEntriesIncludingTrash();
     final referenced = <String>{};
@@ -482,12 +530,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       byEntry[entry.id] = [entry.filePath];
     }
 
-    final report = scope.store.findOrphans(
+    return scope.store.findOrphans(
       referencedPaths: referenced,
       pathsByEntry: byEntry,
     );
-    _setBusy(null);
-    if (!mounted) return;
+  }
+
+  Future<void> _showOrphans(OrphanReport report) async {
+    final store = AppScope.of(context).store;
 
     if (report.isClean) {
       _toast('Everything is accounted for.');
@@ -497,6 +547,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        // Large text needs more height than a small phone has.
+        scrollable: true,
         title: const Text('Found some loose ends'),
         content: Text([
           if (report.filesWithoutRows.isNotEmpty)
@@ -522,17 +574,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
 
     if (confirmed != true) return;
-    for (final path in report.filesWithoutRows) {
-      await scope.store.deleteRelative(path);
-    }
-    _toast('Freed ${report.filesWithoutRows.length} file(s).');
+    await _whileBusy('Deleting loose files…', () async {
+      for (final path in report.filesWithoutRows) {
+        await store.deleteRelative(path);
+      }
+      _toast('Freed ${report.filesWithoutRows.length} file(s).');
+    });
   }
 
   Future<void> _rebuildIndex() async {
-    _setBusy('Rebuilding search index…');
-    await AppScope.of(context).db.rebuildSearchIndex();
-    _setBusy(null);
-    _toast('Search index rebuilt.');
+    final db = AppScope.of(context).db;
+    await _whileBusy('Rebuilding search index…', () async {
+      await db.rebuildSearchIndex();
+      _toast('Search index rebuilt.');
+    });
   }
 }
 
