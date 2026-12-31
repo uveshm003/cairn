@@ -36,7 +36,7 @@ including what about them is still unverified on hardware.
 | | |
 |---|---|
 | `flutter analyze --no-fatal-infos` | no errors or warnings |
-| `flutter test` | 291 passing |
+| `flutter test` | 339 passing |
 | `integration_test/capture_flow_test.dart` | 6 passing, on device |
 | `integration_test/real_capture_test.dart` | 8 passing, on device — **real recordings** |
 | `integration_test/playback_test.dart` | 2 passing, on device — the A-B loop on real players |
@@ -112,6 +112,20 @@ WCAG ratios for every text token against both surfaces, plus accent-on-accent-so
 and the type marks. It found a genuine defect during this pass: accent text on a
 selected chip measured 4.27:1, so the light accent was darkened to clear 4.5:1
 with margin.
+
+**Every screen is laid out before it reaches a phone.** `test/ui` builds the real
+app, with its real fonts, database and files and stand-ins for the hardware, at
+six screen sizes and three text scales. It fails on an overflow, text that is cut,
+broken mid-word, overlapping, too faint or under the camera cutout, and on a
+control that is too small or has no name for a screen reader. It then uses the app
+at random (taps, drags, typing, back, rotation, leaving and coming back), once
+with everything working and once with every plugin failing.
+
+```sh
+flutter test test/ui                                   # all of it
+UI_SHOTS=/tmp/shots flutter test test/ui               # and a PNG of each screen
+MONKEY_RUNS=40 flutter test test/ui/monkey_test.dart   # go looking for trouble
+```
 
 **Dynamic type is tested, not hoped for.** `test/dynamic_type_test.dart` pumps the
 library components at 1×–2× text scale on narrow screens. It found two real

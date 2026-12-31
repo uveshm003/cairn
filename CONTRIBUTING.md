@@ -50,6 +50,9 @@ flutter analyze --no-fatal-infos   # no errors or warnings
 flutter test           # must be green
 ```
 
+If you add or change a screen, add it to a sweep in `test/ui`, and look at it with
+`UI_SHOTS=/tmp/shots flutter test test/ui`.
+
 Both are also run by CI on every push and PR. Device integration tests are
 **not** run by CI — they need real hardware:
 
