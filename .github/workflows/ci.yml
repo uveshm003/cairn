@@ -69,8 +69,8 @@ jobs:
 
       - run: flutter pub get
 
-      # Debug-signed: there is no release signing config in the repo, and no
-      # keystore secret is committed. This proves it builds, nothing more.
+      # Debug-signed: the release key is on the maintainer's computer and nowhere
+      # else. This proves it builds, and is not an APK to publish.
       - name: Build release APK
         run: flutter build apk --release
 

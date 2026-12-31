@@ -143,6 +143,21 @@ state are visibly the same object.
 recording. Grouping is suppressed while searching — the query orders by
 relevance then, and day headers over a relevance-ordered list would repeat.
 
+### Signing a release
+
+A release build is signed with the debug key until there is a real one, so a fresh
+checkout still builds. That APK is for testing: Android will not update it to a
+properly signed one later. To make the real key, once:
+
+```sh
+tool/create_release_key.sh     # asks for a name and a password
+flutter build appbundle        # signed with it from here on
+```
+
+It writes the keystore to `~/keystores`, outside the repository, and
+`android/key.properties`, which git ignores. Keep a copy of the keystore and its
+password somewhere else: without both, the app can never be updated again.
+
 ### Reviewing the UI with content
 
 An empty app is hard to judge. A debug-only, flag-gated seeder fills the library
